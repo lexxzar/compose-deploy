@@ -6756,8 +6756,8 @@ func (m *Model) drillIntoGroup(gi int) tea.Cmd {
 		return nil
 	}
 	m.grouped = false
-	// This site does not call clearContainerScreen, so it disarms both
-	// row-derived one-shots by hand.
+	// This site does not call clearContainerScreen, so it disarms the three
+	// grouped-landing one-shots by hand.
 	m.groupFoldPending = false
 	m.groupCursorPending = svcRowID{}
 	m.loneLandingSkip = false
@@ -6818,7 +6818,8 @@ func (m *Model) drillIntoGroup(gi int) tea.Cmd {
 // that sits directly under the server picker. It restores the local callbacks,
 // drops the remote connection and clears every piece of downstream state, per
 // the backward-navigation cleanup discipline — a stale closure or a stale
-// project identity here is the failure mode that rule exists for.
+// project identity here is the failure mode that rule exists for. Its one async
+// caller is the lone-landing skip in the grouped servicesMsg branch.
 func (m *Model) backToServerScreen() tea.Cmd {
 	disconnectFn := m.disconnectFunc
 	m.screen = screenSelectServer

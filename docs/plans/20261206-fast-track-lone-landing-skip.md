@@ -116,12 +116,14 @@ Behaviour change to record: a user who learned the old two-step back-nav and pre
 - [x] run `go vet ./...` and `go build -o cdeploy .`
 
 ### Task 5: [Final] Update documentation
-- [ ] `docs/architecture/tui-multi-project.md`: add `loneLandingSkip` to the drill-out one-shots — arm site, spend site, "the first payload always clears it", the `own` condition and why it needs no name lookup
-- [ ] `docs/architecture/tui-multi-project.md`: record the accepted 5s-old-status race and the `q`-twice behaviour change; update the counts at `:45` ("six one-shot settle sites") and `:51` ("ALL FOUR fields")
-- [ ] `docs/architecture/tui-help-overlay.md`: the `servicesMsg` skip does not clear `helpOpen` — it REFUSES to navigate while the overlay is open; add one sentence beside "Two message handlers clear `m.helpOpen` themselves" so the next reader does not count a missing clear
-- [ ] stale comments, short edits only: `backToServerScreen()` doc ("the esc body of the grouped host view", `app.go:~6802`) now has an async caller; `drillIntoGroup()` ("disarms both row-derived one-shots", `app.go:~6745`); `TestGroupedOneShots_SettledAtEveryNavigationSite` ("ALL FOUR fields", `grouped_test.go:~4531`)
-- [ ] `CLAUDE.md`, "landing, drill-in/out" paragraph: one sentence on the fast-track drill-out arming `loneLandingSkip` and the one-group payload calling `backToServerScreen()` unless the user already acts on the grouped frame
+- [x] `docs/architecture/tui-multi-project.md`: add `loneLandingSkip` to the drill-out one-shots — arm site, spend site, "the first payload always clears it", the `own` condition and why it needs no name lookup
+- [x] `docs/architecture/tui-multi-project.md`: record the accepted 5s-old-status race and the `q`-twice behaviour change; update the counts at `:45` ("six one-shot settle sites") and `:51` ("ALL FOUR fields")
+- [x] `docs/architecture/tui-help-overlay.md`: the `servicesMsg` skip does not clear `helpOpen` — it REFUSES to navigate while the overlay is open; add one sentence beside "Two message handlers clear `m.helpOpen` themselves" so the next reader does not count a missing clear
+- [x] stale comments, short edits only: `backToServerScreen()` doc ("the esc body of the grouped host view", `app.go:~6802`) now has an async caller; `drillIntoGroup()` ("disarms both row-derived one-shots", `app.go:~6745`); `TestGroupedOneShots_SettledAtEveryNavigationSite` ("ALL FOUR fields", `grouped_test.go:~4531`)
+- [x] `CLAUDE.md`, "landing, drill-in/out" paragraph: one sentence on the fast-track drill-out arming `loneLandingSkip` and the one-group payload calling `backToServerScreen()` unless the user already acts on the grouped frame
 - [ ] move this plan to `docs/plans/completed/`
+- [x] ➕ review outcome: the revmux round (`fix-fast-track-lone-landing-skip/01-initial`) found a second stale-status case (a Deploy failed after `rm`, or a Restart failed at `create`, keeps the old `svcStatus` until the refresh). The user accepted it; `tui-multi-project.md` records it beside the 5s race
+- [x] ➕ pre-existing (not fixed): a stale `updatesMsg` clears `updateInFlight` and lets two scans share a session; recorded in `docs/backlog/stale-update-arrival-lets-two-scans-share-a-session.md`
 
 ## Post-Completion
 *Items requiring manual intervention or external systems - no checkboxes, informational only*

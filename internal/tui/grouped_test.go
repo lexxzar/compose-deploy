@@ -4517,20 +4517,20 @@ func TestGroupedSelectionRestore_KeysStayQualifiedPerProject(t *testing.T) {
 	}
 }
 
-// The two row-derived one-shots and the two drill-in snapshots are
+// The three grouped-landing one-shots and the two drill-in snapshots are
 // departure-site state: the invariant is LOCAL to each navigation site rather
-// than emergent from whatever svcGroups happens to hold. All four ride
+// than emergent from whatever svcGroups happens to hold. All five ride
 // clearContainerScreen, so the sites that carry one PAST it are the interesting
 // rows: the landing body re-arms the fold, and the drill-out esc restores both
-// snapshots and arms the cursor target right after it. drillIntoGroup is the
-// one site with no clearContainerScreen behind it, so it disarms both one-shots
-// by hand — either one surviving a drill-in would fire on some later grouped
-// payload the user reached another way — and it is also the ONE site that
-// WRITES either snapshot.
+// snapshots and arms the cursor target and the lone-landing skip right after
+// it. drillIntoGroup is the one site with no clearContainerScreen behind it, so
+// it disarms the three one-shots by hand — any one surviving a drill-in would
+// fire on some later grouped payload the user reached another way — and it is
+// also the ONE site that WRITES either snapshot.
 //
-// ONE row per site covers ALL FOUR fields: a seventh navigation site that
-// settles only some of them fails here, rather than in whichever of four
-// parallel tables nobody remembered to edit.
+// ONE row per site covers ALL FIVE fields: a new navigation site that settles
+// only some of them fails here, rather than in whichever of five parallel
+// tables nobody remembered to edit.
 func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 	stale := svcRowID{proj: "blog", header: true}
 	staleFolds := map[string]bool{"ghost": true}
