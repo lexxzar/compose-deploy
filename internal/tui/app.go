@@ -484,6 +484,9 @@ type Model struct {
 	// enterGroupedContainers returns.
 	groupCursorPending svcRowID
 
+	// loneLandingSkip arms the fast-track drill-out to skip a one-group landing.
+	loneLandingSkip bool
+
 	// groupFoldRestore carries the host view's fold layout across a drill-in /
 	// drill-out round trip, so a project the user left open comes back open.
 	// drillIntoGroup is its ONE writer, because setSingleGroup replaces the
@@ -1326,12 +1329,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		skip := m.loneLandingSkip
+		m.loneLandingSkip = false
 		if msg.err != nil {
 			m.svcErr = msg.err
 			return m, nil
 		}
 		m.svcErr = nil
 		if msg.groupedPayload {
+			groups := buildSvcGroups(msg.projects, msg.hostStatus, m.svcGroups)
+			if skip && len(groups) == 1 && !m.containerSubStateActive() && !m.helpOpen && m.searchQuery == "" {
+				m.warning = ""
+				// Hoisted: pointer receiver, same m as the return.
+				cmd := m.backToServerScreen()
+				return m, cmd
+			}
 			// The grouped payload is BOTH the initial load and the 5-second
 			// refresh, so it must preserve what the user set: cursor,
 			// selection, fold state and an active search all survive.
@@ -1340,7 +1352,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Capture the cursor's identity BEFORE the rebuild renumbers
 			// every row; restoreCursorRow puts it back on the same row below.
 			cursorID := m.cursorRowID()
-			m.setGroups(buildSvcGroups(msg.projects, msg.hostStatus, m.svcGroups))
+			m.setGroups(groups)
 			// Before anything below re-derives from the rows: a fold
 			// renumbers every one of them.
 			m.applyPendingGroupFold()
@@ -2694,12 +2706,14 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				proj := m.projName
 				folds := m.groupFoldRestore
 				picks := m.groupSelectionRestore
+				own := proj == "" && len(m.svcStatus) > 0
 				cmd := m.enterGroupedContainers()
 				// All AFTER the call, which drops them with the rows they
 				// name. The layout and the selection the drill-in captured are
 				// what this transition has to carry across its own cleanup.
 				m.groupFoldRestore = folds
 				m.groupSelectionRestore = picks
+				m.loneLandingSkip = own
 				// The project's HEADER, never the service row the drilled
 				// cursor sat on: the landing can arrive folded — a fresh one
 				// always does, a restored one wherever the user left that group
@@ -2707,8 +2721,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				// either (a lone group the restore leaves open) the target
 				// misses and restoreCursorRow clamps to row 0, which is that
 				// project anyway. The entryLocal fast track drills out carrying
-				// no name — it never looks one up — so it arms nothing rather
-				// than an id ok() would refuse to spend.
+				// no name — it never looks one up — so it arms no cursor target
+				// rather than an id ok() would refuse to spend.
 				if proj != "" {
 					m.groupCursorPending = svcRowID{proj: proj, header: true}
 				}
@@ -6742,10 +6756,11 @@ func (m *Model) drillIntoGroup(gi int) tea.Cmd {
 		return nil
 	}
 	m.grouped = false
-	// This site does not call clearContainerScreen, so it disarms both
-	// row-derived one-shots by hand.
+	// This site does not call clearContainerScreen, so it disarms the three
+	// grouped-landing one-shots by hand.
 	m.groupFoldPending = false
 	m.groupCursorPending = svcRowID{}
+	m.loneLandingSkip = false
 	// Drill-IN is the only place the host's fold layout can still be read:
 	// setSingleGroup below replaces the groups that carry it. See
 	// groupFoldRestore.
@@ -6803,7 +6818,8 @@ func (m *Model) drillIntoGroup(gi int) tea.Cmd {
 // that sits directly under the server picker. It restores the local callbacks,
 // drops the remote connection and clears every piece of downstream state, per
 // the backward-navigation cleanup discipline — a stale closure or a stale
-// project identity here is the failure mode that rule exists for.
+// project identity here is the failure mode that rule exists for. Its one async
+// caller is the lone-landing skip in the grouped servicesMsg branch.
 func (m *Model) backToServerScreen() tea.Cmd {
 	disconnectFn := m.disconnectFunc
 	m.screen = screenSelectServer
@@ -6886,12 +6902,13 @@ func (m *Model) bumpFetchSessions() {
 // three of them. Site-specific state (project identity, sessions, callbacks,
 // search, wait) stays at the site.
 //
-// The three one-shots it carries — svcReloadPending, groupFoldPending and
-// groupCursorPending — are row-derived like the rest: each names a payload for
-// rows this call just dropped. The two drill-in snapshots go with them for a
-// second reason: groupFoldRestore and groupSelectionRestore both name ONE
-// host's projects, so leaving either standing would apply one host's folds — or
-// one host's ticked services — to another's projects of the same name.
+// The four one-shots it carries — svcReloadPending, groupFoldPending,
+// groupCursorPending and loneLandingSkip — are row-derived like the rest: each
+// names a payload for rows this call just dropped. The two drill-in snapshots
+// go with them for a second reason: groupFoldRestore and groupSelectionRestore
+// both name ONE host's projects, so leaving either standing would apply one
+// host's folds — or one host's ticked services — to another's projects of the
+// same name.
 //
 // enterGroupedContainers re-arms groupFoldPending AFTER calling this, which is
 // what makes the landing fold survive its own cleanup; the drill-out site
@@ -6901,6 +6918,7 @@ func (m *Model) clearContainerScreen() {
 	m.svcReloadPending = false
 	m.groupFoldPending = false
 	m.groupCursorPending = svcRowID{}
+	m.loneLandingSkip = false
 	m.groupFoldRestore = nil
 	m.groupSelectionRestore = nil
 	m.svcStatus = nil
