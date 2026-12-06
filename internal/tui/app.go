@@ -1337,11 +1337,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.svcErr = nil
 		if msg.groupedPayload {
-			// The grouped payload is BOTH the initial load and the 5-second
-			// refresh, so it must preserve what the user set: cursor,
-			// selection, fold state and an active search all survive.
-			// Resetting them here would fight the user every tick. The
-			// landing sites clear that state once, on entry.
 			groups := buildSvcGroups(msg.projects, msg.hostStatus, m.svcGroups)
 			if skip && len(groups) == 1 && !m.containerSubStateActive() && !m.helpOpen && m.searchQuery == "" {
 				m.warning = ""
@@ -1349,6 +1344,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				cmd := m.backToServerScreen()
 				return m, cmd
 			}
+			// The grouped payload is BOTH the initial load and the 5-second
+			// refresh, so it must preserve what the user set: cursor,
+			// selection, fold state and an active search all survive.
+			// Resetting them here would fight the user every tick. The
+			// landing sites clear that state once, on entry.
 			// Capture the cursor's identity BEFORE the rebuild renumbers
 			// every row; restoreCursorRow puts it back on the same row below.
 			cursorID := m.cursorRowID()
@@ -2721,8 +2721,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				// either (a lone group the restore leaves open) the target
 				// misses and restoreCursorRow clamps to row 0, which is that
 				// project anyway. The entryLocal fast track drills out carrying
-				// no name — it never looks one up — so it arms nothing rather
-				// than an id ok() would refuse to spend.
+				// no name — it never looks one up — so it arms no cursor target
+				// rather than an id ok() would refuse to spend.
 				if proj != "" {
 					m.groupCursorPending = svcRowID{proj: proj, header: true}
 				}
