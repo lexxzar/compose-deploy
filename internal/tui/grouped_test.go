@@ -4544,6 +4544,7 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 		wantCursor    svcRowID
 		wantRestore   map[string]bool
 		wantSelection map[string]bool
+		wantSkip      bool
 	}{
 		{
 			name:          "drill in",
@@ -4556,6 +4557,7 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.groupCursorPending = stale
 				m.groupFoldRestore = staleFolds
 				m.groupSelectionRestore = stalePicks
+				m.loneLandingSkip = true
 				// The host plan this site has to capture as it clears.
 				m = tickRows(t, m, 1)
 				m.svcCursor = headerIndexFor(t, m.svcEntries, 1)
@@ -4576,6 +4578,7 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.groupCursorPending = stale
 				m.groupFoldRestore = staleFolds
 				m.groupSelectionRestore = stalePicks
+				m.loneLandingSkip = true
 				m.backToServerScreen()
 				return m
 			},
@@ -4589,6 +4592,7 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.groupCursorPending = stale
 				m.groupFoldRestore = staleFolds
 				m.groupSelectionRestore = stalePicks
+				m.loneLandingSkip = true
 				updated, _ := m.Update(connectResultMsg{err: errors.New("ssh: connect refused")})
 				return updated.(Model)
 			},
@@ -4601,6 +4605,7 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.groupCursorPending = stale
 				m.groupFoldRestore = staleFolds
 				m.groupSelectionRestore = stalePicks
+				m.loneLandingSkip = true
 				updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 				m = updated.(Model)
 				if m.grouped {
@@ -4619,6 +4624,7 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m := localFastTrackModel(t)
 				m.groupFoldRestore = staleFolds
 				m.groupSelectionRestore = stalePicks
+				m.loneLandingSkip = true
 				updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 				m = updated.(Model)
 				if !m.drilledFromHost || m.projName != "" {
@@ -4626,6 +4632,14 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				}
 				updated, _ = m.Update(keyMsgFor("esc"))
 				return updated.(Model)
+			},
+		},
+		{
+			name:     "fast-track drill out with containers",
+			wantFold: true,
+			wantSkip: true,
+			run: func(t *testing.T) Model {
+				return fastTrackDrilledOut(t, map[string]runner.ServiceStatus{"api": {Running: true}})
 			},
 		},
 		{
@@ -4658,6 +4672,9 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 			if got := m.groupSelectionRestore; !reflect.DeepEqual(got, tc.wantSelection) {
 				t.Errorf("groupSelectionRestore = %v, want %v", got, tc.wantSelection)
 			}
+			if got := m.loneLandingSkip; got != tc.wantSkip {
+				t.Errorf("loneLandingSkip = %v, want %v", got, tc.wantSkip)
+			}
 		})
 	}
 }
@@ -4676,6 +4693,209 @@ func localFastTrackModel(t *testing.T) Model {
 		}
 	}
 	return m
+}
+
+func fastTrackDrilledOut(t *testing.T, status map[string]runner.ServiceStatus) Model {
+	t.Helper()
+	m := localFastTrackModel(t)
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = updated.(Model)
+	if m.grouped || !m.drilledFromHost || m.projName != "" {
+		t.Fatalf("precondition: fast track must drill from host with no name, got grouped=%v drilledFromHost=%v projName=%q", m.grouped, m.drilledFromHost, m.projName)
+	}
+	m.composer.(*mockComposer).status = status
+	updated, _ = m.Update(m.loadServices()())
+	m = updated.(Model)
+	if len(m.svcStatus) != len(status) {
+		t.Fatalf("precondition: drilled status = %v, want %d entries", m.svcStatus, len(status))
+	}
+	updated, _ = m.Update(keyMsgFor("esc"))
+	m = updated.(Model)
+	if !m.grouped || m.screen != screenSelectContainers {
+		t.Fatalf("precondition: esc must drill out to the grouped view, got screen=%v grouped=%v", m.screen, m.grouped)
+	}
+	return m
+}
+
+func loadHostPayload(m Model, g *mockGrouper, projects []compose.Project) servicesMsg {
+	m.composerFactory = func(compose.Project) runner.Composer { return g }
+	m.projectLoader = func(context.Context) ([]compose.Project, error) { return projects, nil }
+	return m.loadGroups()().(servicesMsg)
+}
+
+func hostPayload(t *testing.T, m Model, names ...string) servicesMsg {
+	t.Helper()
+	g, all := groupedFixture()
+	var projects []compose.Project
+	status := map[string]map[string]runner.ServiceStatus{}
+	for _, p := range all {
+		if slices.Contains(names, p.Name) {
+			projects = append(projects, p)
+			status[p.Name] = g.groupedStatus[p.Name]
+		}
+	}
+	g.groupedStatus = status
+	msg := loadHostPayload(m, g, projects)
+	if msg.err != nil || msg.hostGrouper == nil || !msg.hostEntries.Listed() {
+		t.Fatalf("precondition: payload must carry a seam and a stamped listing, got err=%v grouper=%v listed=%v", msg.err, msg.hostGrouper, msg.hostEntries.Listed())
+	}
+	return msg
+}
+
+func deliver(m Model, msg tea.Msg) (Model, tea.Cmd) {
+	updated, cmd := m.Update(msg)
+	return updated.(Model), cmd
+}
+
+func TestFastTrackDrillOut_LoneLandingSkip(t *testing.T) {
+	own := map[string]runner.ServiceStatus{"api": {Running: true}, "web": {}}
+	for _, tc := range []struct {
+		name     string
+		own      map[string]runner.ServiceStatus
+		run      func(t *testing.T, m Model) (Model, tea.Cmd)
+		wantSkip bool
+		check    func(t *testing.T, m Model)
+	}{
+		{
+			name:     "lone project skips to the server list",
+			own:      own,
+			wantSkip: true,
+			run: func(t *testing.T, m Model) (Model, tea.Cmd) {
+				m, _ = deliver(m, keyMsgFor("d"))
+				if m.warning == "" {
+					t.Fatal("precondition: d during the flash must leave a warning")
+				}
+				return deliver(m, hostPayload(t, m, "shop"))
+			},
+		},
+		{
+			name: "two groups keep the grouped view",
+			own:  own,
+			run: func(t *testing.T, m Model) (Model, tea.Cmd) {
+				return deliver(m, hostPayload(t, m, "shop", compose.UnmanagedProjectName))
+			},
+			check: func(t *testing.T, m Model) {
+				if got := len(m.svcGroups); got != 2 {
+					t.Errorf("groups = %d, want 2", got)
+				}
+			},
+		},
+		{
+			name: "empty own status keeps the grouped view",
+			own:  map[string]runner.ServiceStatus{},
+			run: func(t *testing.T, m Model) (Model, tea.Cmd) {
+				return deliver(m, hostPayload(t, m, "shop"))
+			},
+		},
+		{
+			name: "error payload spends the flag",
+			own:  own,
+			run: func(t *testing.T, m Model) (Model, tea.Cmd) {
+				g, projects := groupedFixture()
+				g.statusErr2 = errors.New("docker ps failed")
+				m, _ = deliver(m, loadHostPayload(m, g, projects))
+				if m.svcErr == nil || !m.grouped || m.screen != screenSelectContainers {
+					t.Fatalf("precondition: the error payload must land on the grouped error screen, got svcErr=%v grouped=%v screen=%v", m.svcErr, m.grouped, m.screen)
+				}
+				if m.loneLandingSkip {
+					t.Error("the error payload must spend loneLandingSkip")
+				}
+				return deliver(m, hostPayload(t, m, "shop"))
+			},
+			check: func(t *testing.T, m Model) {
+				if m.svcErr != nil {
+					t.Errorf("svcErr = %v, want the second payload to clear it", m.svcErr)
+				}
+			},
+		},
+		{
+			name:     "stale payload is dropped and the current one still skips",
+			own:      own,
+			wantSkip: true,
+			run: func(t *testing.T, m Model) (Model, tea.Cmd) {
+				stale := hostPayload(t, m, "shop")
+				stale.session--
+				m, _ = deliver(m, stale)
+				if !m.grouped || m.svcGroups != nil {
+					t.Fatalf("precondition: the stale payload must be dropped, got grouped=%v groups=%v", m.grouped, groupShape(m.svcGroups))
+				}
+				if !m.loneLandingSkip {
+					t.Error("a stale payload must not spend loneLandingSkip")
+				}
+				return deliver(m, hostPayload(t, m, "shop"))
+			},
+		},
+		{
+			name: "help overlay open during the flash",
+			own:  own,
+			run: func(t *testing.T, m Model) (Model, tea.Cmd) {
+				m, _ = deliver(m, keyMsgFor("?"))
+				if !m.helpOpen {
+					t.Fatal("precondition: ? must open the overlay during the flash")
+				}
+				return deliver(m, hostPayload(t, m, "shop"))
+			},
+			check: func(t *testing.T, m Model) {
+				if !m.helpOpen {
+					t.Error("the payload must leave the overlay open")
+				}
+			},
+		},
+		{
+			name: "search input open during the flash",
+			own:  own,
+			run: func(t *testing.T, m Model) (Model, tea.Cmd) {
+				// `/` refuses an empty row list, so the flash reaches this state only by hand.
+				m.searchInput = textinput.New()
+				m.searching = true
+				m.searchInput.Focus()
+				m, _ = deliver(m, keyMsgFor("a"))
+				if m.searchQuery != "a" {
+					t.Fatalf("precondition: the rune must reach the search input, query = %q", m.searchQuery)
+				}
+				return deliver(m, hostPayload(t, m, "shop"))
+			},
+			check: func(t *testing.T, m Model) {
+				if !m.searching || m.searchQuery != "a" {
+					t.Errorf("search = open %v query %q, want the input still open with %q", m.searching, m.searchQuery, "a")
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, cmd := tc.run(t, fastTrackDrilledOut(t, tc.own))
+			if m.loneLandingSkip {
+				t.Error("loneLandingSkip survived the first current payload")
+			}
+			if tc.wantSkip {
+				if m.screen != screenSelectServer || m.grouped {
+					t.Errorf("screen = %v grouped = %v, want the server list", m.screen, m.grouped)
+				}
+				if cmd != nil {
+					t.Error("the skip must return no command for a local session")
+				}
+				if m.refreshInFlight {
+					t.Error("the skip must leave refreshInFlight clear")
+				}
+				if m.warning != "" {
+					t.Errorf("warning = %q, want it cleared by the skip", m.warning)
+				}
+			} else {
+				if m.screen != screenSelectContainers || !m.grouped {
+					t.Errorf("screen = %v grouped = %v, want the grouped view", m.screen, m.grouped)
+				}
+				if len(m.svcEntries) == 0 {
+					t.Error("the grouped view must draw rows")
+				}
+				if cmd == nil {
+					t.Error("the grouped view must chain the stats half")
+				}
+			}
+			if tc.check != nil {
+				tc.check(t, m)
+			}
+		})
+	}
 }
 
 // --- Task 10: sequential batch pipeline -------------------------------------

@@ -79,23 +79,24 @@ Behaviour change to record: a user who learned the old two-step back-nav and pre
 **Files:**
 - Modify: `internal/tui/grouped_test.go`
 
-- [ ] add helper `fastTrackDrilledOut(t, status map[string]runner.ServiceStatus) Model`: `localFastTrackModel(t)` → `enter` → deliver the DRILLED `servicesMsg{services: ..., status: status, session: m.statusSession}` (the message `loadServices` really sends) → `esc`; assert precondition `m.grouped`
-- [ ] build the grouped payloads from a `mockGrouper` (`groupedFixture`, `grouped_test.go:397`) so they carry a `hostGrouper` seam and a stamped `hostEntries` listing — a hand-built payload makes `groupedStatsCmd` return nil and hides a skip placed after the stats chain
-- [ ] add table test `TestFastTrackDrillOut_LoneLandingSkip` with cases: lone project skips (`screenSelectServer`, `!m.grouped`, returned cmd is nil, `!m.refreshInFlight`, `m.warning == ""`); two groups (`shop` + `(unmanaged)`) stay on the grouped view with rows; empty own status + 1 group stays
-- [ ] add cases: error payload spends the flag, then a second 1-group payload keeps the grouped view; stale-session payload is dropped and a following current 1-group payload still skips
-- [ ] add cases: `?` pressed during the flash, then a 1-group payload → grouped view, `m.helpOpen` still true, flag spent; `/` pressed and a rune typed during the flash, then a 1-group payload → grouped view, search input still open, flag spent
-- [ ] add a `wantSkip bool` column to `TestGroupedOneShots_SettledAtEveryNavigationSite`; arm a stale `m.loneLandingSkip = true` in every case that arms the other stale one-shots (expect false); add a row `fast-track drill out with containers` (status delivered before `esc`) expecting `wantSkip: true`; the existing `fast-track drill out` row (no status) expects false
-- [ ] run `go test ./internal/tui/ -run 'FastTrack|OneShots' -count=1` — confirm the new cases fail for the right reason (compile error on the missing field is the first failure; that is expected until Task 2)
+- [x] add helper `fastTrackDrilledOut(t, status map[string]runner.ServiceStatus) Model`: `localFastTrackModel(t)` → `enter` → deliver the DRILLED `servicesMsg{services: ..., status: status, session: m.statusSession}` (the message `loadServices` really sends) → `esc`; assert precondition `m.grouped`
+- [x] build the grouped payloads from a `mockGrouper` (`groupedFixture`, `grouped_test.go:397`) so they carry a `hostGrouper` seam and a stamped `hostEntries` listing — a hand-built payload makes `groupedStatsCmd` return nil and hides a skip placed after the stats chain
+- [x] add table test `TestFastTrackDrillOut_LoneLandingSkip` with cases: lone project skips (`screenSelectServer`, `!m.grouped`, returned cmd is nil, `!m.refreshInFlight`, `m.warning == ""`); two groups (`shop` + `(unmanaged)`) stay on the grouped view with rows; empty own status + 1 group stays
+- [x] add cases: error payload spends the flag, then a second 1-group payload keeps the grouped view; stale-session payload is dropped and a following current 1-group payload still skips
+- [x] add cases: `?` pressed during the flash, then a 1-group payload → grouped view, `m.helpOpen` still true, flag spent; `/` pressed and a rune typed during the flash, then a 1-group payload → grouped view, search input still open, flag spent
+- [x] add a `wantSkip bool` column to `TestGroupedOneShots_SettledAtEveryNavigationSite`; arm a stale `m.loneLandingSkip = true` in every case that arms the other stale one-shots (expect false); add a row `fast-track drill out with containers` (status delivered before `esc`) expecting `wantSkip: true`; the existing `fast-track drill out` row (no status) expects false
+- [x] run `go test ./internal/tui/ -run 'FastTrack|OneShots' -count=1` — confirm the new cases fail for the right reason (compile error on the missing field is the first failure; that is expected until Task 2)
+- [x] ➕ finding: the `/` handler returns early while `m.svcEntries` is empty, so the user cannot open search during the flash. The `/` case opens the input by hand; the `searchQuery` guard stays as a defensive check. Record this in the Task 5 docs.
 
 ### Task 2: Add the field and its clears
 
 **Files:**
 - Modify: `internal/tui/app.go`
 
-- [ ] add `loneLandingSkip bool` to the one-shot field block beside `groupCursorPending`, with a one-line declaration note
-- [ ] clear it in `clearContainerScreen()`; update that comment's "three one-shots" wording to name four
-- [ ] clear it by hand in `drillIntoGroup()` beside `groupCursorPending`
-- [ ] run `go test ./internal/tui/ -run 'OneShots' -count=1` — the clearing rows pass; the `with containers` row still fails until Task 3
+- [x] add `loneLandingSkip bool` to the one-shot field block beside `groupCursorPending`, with a one-line declaration note
+- [x] clear it in `clearContainerScreen()`; update that comment's "three one-shots" wording to name four
+- [x] clear it by hand in `drillIntoGroup()` beside `groupCursorPending`
+- [x] run `go test ./internal/tui/ -run 'OneShots' -count=1` — the clearing rows pass; the `with containers` row still fails until Task 3
 
 ### Task 3: Arm at the fast-track drill-out and spend at the first grouped payload
 

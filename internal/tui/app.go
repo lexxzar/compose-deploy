@@ -484,6 +484,9 @@ type Model struct {
 	// enterGroupedContainers returns.
 	groupCursorPending svcRowID
 
+	// loneLandingSkip arms the fast-track drill-out to skip a one-group landing.
+	loneLandingSkip bool
+
 	// groupFoldRestore carries the host view's fold layout across a drill-in /
 	// drill-out round trip, so a project the user left open comes back open.
 	// drillIntoGroup is its ONE writer, because setSingleGroup replaces the
@@ -6746,6 +6749,7 @@ func (m *Model) drillIntoGroup(gi int) tea.Cmd {
 	// row-derived one-shots by hand.
 	m.groupFoldPending = false
 	m.groupCursorPending = svcRowID{}
+	m.loneLandingSkip = false
 	// Drill-IN is the only place the host's fold layout can still be read:
 	// setSingleGroup below replaces the groups that carry it. See
 	// groupFoldRestore.
@@ -6886,12 +6890,13 @@ func (m *Model) bumpFetchSessions() {
 // three of them. Site-specific state (project identity, sessions, callbacks,
 // search, wait) stays at the site.
 //
-// The three one-shots it carries — svcReloadPending, groupFoldPending and
-// groupCursorPending — are row-derived like the rest: each names a payload for
-// rows this call just dropped. The two drill-in snapshots go with them for a
-// second reason: groupFoldRestore and groupSelectionRestore both name ONE
-// host's projects, so leaving either standing would apply one host's folds — or
-// one host's ticked services — to another's projects of the same name.
+// The four one-shots it carries — svcReloadPending, groupFoldPending,
+// groupCursorPending and loneLandingSkip — are row-derived like the rest: each
+// names a payload for rows this call just dropped. The two drill-in snapshots
+// go with them for a second reason: groupFoldRestore and groupSelectionRestore
+// both name ONE host's projects, so leaving either standing would apply one
+// host's folds — or one host's ticked services — to another's projects of the
+// same name.
 //
 // enterGroupedContainers re-arms groupFoldPending AFTER calling this, which is
 // what makes the landing fold survive its own cleanup; the drill-out site
@@ -6901,6 +6906,7 @@ func (m *Model) clearContainerScreen() {
 	m.svcReloadPending = false
 	m.groupFoldPending = false
 	m.groupCursorPending = svcRowID{}
+	m.loneLandingSkip = false
 	m.groupFoldRestore = nil
 	m.groupSelectionRestore = nil
 	m.svcStatus = nil
