@@ -1329,6 +1329,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		skip := m.loneLandingSkip
+		m.loneLandingSkip = false
 		if msg.err != nil {
 			m.svcErr = msg.err
 			return m, nil
@@ -1340,10 +1342,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// selection, fold state and an active search all survive.
 			// Resetting them here would fight the user every tick. The
 			// landing sites clear that state once, on entry.
+			groups := buildSvcGroups(msg.projects, msg.hostStatus, m.svcGroups)
+			if skip && len(groups) == 1 && !m.containerSubStateActive() && !m.helpOpen && m.searchQuery == "" {
+				m.warning = ""
+				// Hoisted: pointer receiver, same m as the return.
+				cmd := m.backToServerScreen()
+				return m, cmd
+			}
 			// Capture the cursor's identity BEFORE the rebuild renumbers
 			// every row; restoreCursorRow puts it back on the same row below.
 			cursorID := m.cursorRowID()
-			m.setGroups(buildSvcGroups(msg.projects, msg.hostStatus, m.svcGroups))
+			m.setGroups(groups)
 			// Before anything below re-derives from the rows: a fold
 			// renumbers every one of them.
 			m.applyPendingGroupFold()
@@ -2697,12 +2706,14 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				proj := m.projName
 				folds := m.groupFoldRestore
 				picks := m.groupSelectionRestore
+				own := proj == "" && len(m.svcStatus) > 0
 				cmd := m.enterGroupedContainers()
 				// All AFTER the call, which drops them with the rows they
 				// name. The layout and the selection the drill-in captured are
 				// what this transition has to carry across its own cleanup.
 				m.groupFoldRestore = folds
 				m.groupSelectionRestore = picks
+				m.loneLandingSkip = own
 				// The project's HEADER, never the service row the drilled
 				// cursor sat on: the landing can arrive folded — a fresh one
 				// always does, a restored one wherever the user left that group

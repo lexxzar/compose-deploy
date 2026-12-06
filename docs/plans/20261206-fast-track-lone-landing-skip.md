@@ -103,17 +103,17 @@ Behaviour change to record: a user who learned the old two-step back-nav and pre
 **Files:**
 - Modify: `internal/tui/app.go`
 
-- [ ] in the drill-out `esc` branch, compute `own := proj == "" && len(m.svcStatus) > 0` before `enterGroupedContainers()`, and set `m.loneLandingSkip = own` after it
-- [ ] in the grouped `servicesMsg` branch, read and clear the flag after the `m.confirming` gate and ABOVE the `msg.err` return
-- [ ] split `m.setGroups(buildSvcGroups(...))` into build → decide → install; on the skip (flag set, 1 group, `!containerSubStateActive()`, `!helpOpen`, `searchQuery == ""`) clear `m.warning`, call `backToServerScreen()` and return its cmd (hoisted, pointer receiver) BEFORE the fold, cursor, selection and stats chain
-- [ ] run `go test ./internal/tui/ -run 'FastTrack|OneShots|PendingGroup' -count=1 -v` — all pass
-- [ ] run `go test ./internal/tui/ -count=1` — no regression
+- [x] in the drill-out `esc` branch, compute `own := proj == "" && len(m.svcStatus) > 0` before `enterGroupedContainers()`, and set `m.loneLandingSkip = own` after it
+- [x] in the grouped `servicesMsg` branch, read and clear the flag after the `m.confirming` gate and ABOVE the `msg.err` return
+- [x] split `m.setGroups(buildSvcGroups(...))` into build → decide → install; on the skip (flag set, 1 group, `!containerSubStateActive()`, `!helpOpen`, `searchQuery == ""`) clear `m.warning`, call `backToServerScreen()` and return its cmd (hoisted, pointer receiver) BEFORE the fold, cursor, selection and stats chain
+- [x] run `go test ./internal/tui/ -run 'FastTrack|OneShots|PendingGroup' -count=1 -v` — all pass
+- [x] run `go test ./internal/tui/ -count=1` — no regression
 
 ### Task 4: Verify acceptance criteria
-- [ ] verify the one-project local host reaches the server list with ONE `esc`/`q`, and a multi-project host still lands on the grouped view
-- [ ] verify every row of the edge-case table has a test
-- [ ] run full test suite: `go test ./... -count=1`
-- [ ] run `go vet ./...` and `go build -o cdeploy .`
+- [x] verify the one-project local host reaches the server list with ONE `esc`/`q`, and a multi-project host still lands on the grouped view
+- [x] verify every row of the edge-case table has a test (the accepted 5s-old-status race takes the lone-skip path and has no own test; a mutation of `own` to drop `proj == ""` fails the `drill out` row)
+- [x] run full test suite: `go test ./... -count=1`
+- [x] run `go vet ./...` and `go build -o cdeploy .`
 
 ### Task 5: [Final] Update documentation
 - [ ] `docs/architecture/tui-multi-project.md`: add `loneLandingSkip` to the drill-out one-shots — arm site, spend site, "the first payload always clears it", the `own` condition and why it needs no name lookup
