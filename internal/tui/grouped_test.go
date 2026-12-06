@@ -4861,6 +4861,34 @@ func TestFastTrackDrillOut_LoneLandingSkip(t *testing.T) {
 				}
 			},
 		},
+		{
+			name: "empty search input open during the flash",
+			own:  own,
+			run: func(t *testing.T, m Model) (Model, tea.Cmd) {
+				m.searchInput = textinput.New()
+				m.searching = true
+				m.searchInput.Focus()
+				return deliver(m, hostPayload(t, m, "shop"))
+			},
+			check: func(t *testing.T, m Model) {
+				if !m.searching || m.searchQuery != "" {
+					t.Errorf("search = open %v query %q, want the empty input still open", m.searching, m.searchQuery)
+				}
+			},
+		},
+		{
+			name: "committed search query during the flash",
+			own:  own,
+			run: func(t *testing.T, m Model) (Model, tea.Cmd) {
+				m.searchQuery = "api"
+				return deliver(m, hostPayload(t, m, "shop"))
+			},
+			check: func(t *testing.T, m Model) {
+				if m.searching || m.searchQuery != "api" {
+					t.Errorf("search = open %v query %q, want the committed query %q kept", m.searching, m.searchQuery, "api")
+				}
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, cmd := tc.run(t, fastTrackDrilledOut(t, tc.own))
@@ -4896,6 +4924,91 @@ func TestFastTrackDrillOut_LoneLandingSkip(t *testing.T) {
 			}
 		})
 	}
+}
+
+func skippedToServerList(t *testing.T) Model {
+	t.Helper()
+	m := fastTrackDrilledOut(t, map[string]runner.ServiceStatus{"api": {Running: true}})
+	m, _ = deliver(m, hostPayload(t, m, "shop"))
+	if m.screen != screenSelectServer || m.grouped {
+		t.Fatalf("precondition: the lone payload must skip to the server list, got screen=%v grouped=%v", m.screen, m.grouped)
+	}
+	return m
+}
+
+func TestFastTrackDrillOut_SkipDropsLateFlashFetches(t *testing.T) {
+	m := fastTrackDrilledOut(t, map[string]runner.ServiceStatus{"api": {Running: true}})
+	payload := hostPayload(t, m, "shop")
+	lateStatus := statusMsg{session: m.statusSession, status: map[string]runner.ServiceStatus{"ghost": {Running: true}}}
+	lateStats := statsMsg{session: m.statsSession, groupedPayload: true, hostStats: map[string]map[string]runner.ServiceStats{"shop": {"ghost": {CPUPercent: 99}}}}
+
+	m, _ = deliver(m, payload)
+	if m.screen != screenSelectServer {
+		t.Fatalf("precondition: the lone payload must skip to the server list, got screen=%v", m.screen)
+	}
+	if m.statusSession == lateStatus.session || m.statsSession == lateStats.session {
+		t.Errorf("sessions status=%d stats=%d, want both bumped past the flash's %d/%d", m.statusSession, m.statsSession, lateStatus.session, lateStats.session)
+	}
+	for _, late := range []tea.Msg{payload, lateStatus, lateStats} {
+		var cmd tea.Cmd
+		m, cmd = deliver(m, late)
+		if cmd != nil {
+			t.Errorf("late %T returned a command, want none", late)
+		}
+	}
+
+	if m.screen != screenSelectServer || m.grouped {
+		t.Errorf("screen = %v grouped = %v, want the server list", m.screen, m.grouped)
+	}
+	if m.svcGroups != nil || len(m.svcStatus) != 0 || len(m.stats) != 0 {
+		t.Errorf("groups=%v status=%v stats=%v, want the late flash data dropped", groupShape(m.svcGroups), m.svcStatus, m.stats)
+	}
+	if m.refreshInFlight {
+		t.Error("refreshInFlight = true, want it clear on the server list")
+	}
+}
+
+func TestFastTrackDrillOut_SkipKeepsTheServerListKeys(t *testing.T) {
+	t.Run("cursor stays on Local", func(t *testing.T) {
+		m := skippedToServerList(t)
+		if got := m.serverEntries[m.serverCursor].kind; got != entryLocal {
+			t.Errorf("serverCursor names kind %v, want entryLocal", got)
+		}
+	})
+	t.Run("esc stays on the server list", func(t *testing.T) {
+		m := skippedToServerList(t)
+		cursor := m.serverCursor
+		m, cmd := deliver(m, keyMsgFor("esc"))
+		if m.screen != screenSelectServer || m.serverCursor != cursor || cmd != nil {
+			t.Errorf("screen=%v cursor=%d cmd=%v, want the server list unchanged at %d", m.screen, m.serverCursor, cmd != nil, cursor)
+		}
+	})
+	t.Run("q quits", func(t *testing.T) {
+		m := skippedToServerList(t)
+		_, cmd := deliver(m, keyMsgFor("q"))
+		if cmd == nil {
+			t.Fatal("q returned no command, want tea.Quit")
+		}
+		if _, ok := cmd().(tea.QuitMsg); !ok {
+			t.Errorf("q produced %T, want tea.QuitMsg", cmd())
+		}
+	})
+	t.Run("enter re-runs the fast track and the skip", func(t *testing.T) {
+		m := skippedToServerList(t)
+		m, _ = deliver(m, keyMsgFor("enter"))
+		if m.screen != screenSelectContainers || m.grouped || !m.drilledFromHost || m.projName != "" {
+			t.Fatalf("enter: screen=%v grouped=%v drilledFromHost=%v projName=%q, want the drilled fast track", m.screen, m.grouped, m.drilledFromHost, m.projName)
+		}
+		m, _ = deliver(m, m.loadServices()())
+		m, _ = deliver(m, keyMsgFor("esc"))
+		if !m.loneLandingSkip {
+			t.Fatal("the second drill-out must arm loneLandingSkip again")
+		}
+		m, _ = deliver(m, hostPayload(t, m, "shop"))
+		if m.screen != screenSelectServer {
+			t.Errorf("screen = %v, want the second lone landing to skip as well", m.screen)
+		}
+	})
 }
 
 // --- Task 10: sequential batch pipeline -------------------------------------
