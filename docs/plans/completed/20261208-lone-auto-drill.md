@@ -170,15 +170,15 @@ Order change: Task 2 runs after Task 3. The Task 1 and Task 2 tests do not compi
 - ➕ the `len(groups) == 1` mutation uses `>= 1`, because removing the term panics on an empty list
 
 ### Task 7: [Final] Update documentation
-- ➕ out of scope (house rule 2, revmux pre_existing, major): the CLI always passes a non-nil config to `NewModel` (`config.Load` returns `&Config{}` when `servers.yml` is absent), so the `NewModel` grouped branch and its `loneAutoDrill` arm are unreachable from `cmd/`; a no-`servers.yml` run reaches the auto-drill only through the "Local" entry. Record it in `docs/backlog/`
-- ➕ out of scope (house rule 2, revmux pre_existing): the screen guard drops the first drilled `loadServices` payload while `c` (config) is open, and the config `esc` re-fetches nothing in drilled mode. Record it in `docs/backlog/`
-- ➕ out of scope (house rule 2): `m.warning` is rendered unclamped (`app.go` view, `warningStyle.Render(m.warning)`). A multi-line docker error in `could not open`, `exec failed` or `rollback unavailable` can use more than the one row `svcVisibleCount()` reserves. Record it in `docs/backlog/`
-- ➕ out of scope (house rule 2): `TestGroupedUpdates_DrillInReplaysCachedEntry` (`internal/tui/grouped_test.go`) calls `cmd()` on a `tea.Batch`, which returns a `tea.BatchMsg` and runs nothing, so its "no second `CheckUpdates`" check cannot fail. Record it in `docs/backlog/`, do not fix it here
-- [ ] `docs/architecture/tui-multi-project.md`: add a lone auto-drill section — the three arm sites, the spend site, the conditions, why the drill-out never arms, `loneDrilled` and its two readers, the accepted "new project not seen" limit; update the one-shot counts and the settle-site list
-- [ ] `docs/architecture/tui-help-overlay.md`: update the `canGoBack()` and `q` root rule for `loneDrilled`
-- [ ] `CLAUDE.md`: the "landing, drill-in/out" paragraph names `loneAutoDrill` and `loneDrilled`; the `q` back-key paragraph ("drilled `canGoBack()` IS `m.drilledFromHost`") names `loneDrilled`
-- [ ] record the out-of-scope residual in `docs/backlog/`: unify the fast track (`loneLandingSkip`) with the `loneDrilled` model
-- [ ] move this plan to `docs/plans/completed/`
+- ➕ out of scope (house rule 2, revmux pre_existing, major): the CLI always passes a non-nil config to `NewModel` (`config.Load` returns `&Config{}` when `servers.yml` is absent), so the `NewModel` grouped branch and its `loneAutoDrill` arm are unreachable from `cmd/`; a no-`servers.yml` run reaches the auto-drill only through the "Local" entry. Recorded: `docs/backlog/newmodel-grouped-branch-is-unreachable-from-the-cli.md`
+- ➕ out of scope (house rule 2, revmux pre_existing): the screen guard drops the first drilled `loadServices` payload while `c` (config) is open, and the config `esc` re-fetches nothing in drilled mode. Recorded: `docs/backlog/config-screen-drops-the-first-drilled-load.md` (on a `loneDrilled` visit the dropped load also leaves `loneHostServices` armed and the failed-load fallback unreachable)
+- ➕ out of scope (house rule 2): `m.warning` is rendered unclamped (`app.go` view, `warningStyle.Render(m.warning)`). A multi-line docker error in `could not open`, `exec failed` or `rollback unavailable` can use more than the one row `svcVisibleCount()` reserves. Recorded: the existing `docs/backlog/container-screen-warning-line-is-written-unclamped.md` now names the two new sites
+- ➕ out of scope (house rule 2): `TestGroupedUpdates_DrillInReplaysCachedEntry` (`internal/tui/grouped_test.go`) calls `cmd()` on a `tea.Batch`, which returns a `tea.BatchMsg` and runs nothing, so its "no second `CheckUpdates`" check cannot fail. Recorded: `docs/backlog/drill-in-replay-test-runs-no-batched-command.md`
+- [x] `docs/architecture/tui-multi-project.md`: add a lone auto-drill section — the three arm sites, the spend site, the conditions, why the drill-out never arms, `loneDrilled` and its two readers, the accepted "new project not seen" limit; update the one-shot counts and the settle-site list
+- [x] `docs/architecture/tui-help-overlay.md`: update the `canGoBack()` and `q` root rule for `loneDrilled`
+- [x] `CLAUDE.md`: the "landing, drill-in/out" paragraph names `loneAutoDrill` and `loneDrilled`; the `q` back-key paragraph ("drilled `canGoBack()` IS `m.drilledFromHost`") names `loneDrilled`
+- [x] record the out-of-scope residual in `docs/backlog/`: unify the fast track (`loneLandingSkip`) with the `loneDrilled` model (`docs/backlog/unify-the-fast-track-with-the-lone-drilled-model.md`)
+- [x] move this plan to `docs/plans/completed/`
 
 ## Post-Completion
 *Items requiring manual intervention or external systems - no checkboxes, informational only*
