@@ -145,18 +145,22 @@ Order change: Task 2 runs after Task 3. The Task 1 and Task 2 tests do not compi
 **Files:**
 - Modify: `internal/tui/grouped_test.go`, `internal/tui/app_test.go`, `internal/tui/help_test.go` (only where a test fails)
 
-- [ ] run `go test ./internal/tui/ -count=1` and list each failure
-- [ ] for each failure that sends a one-group payload after a forward landing and asserts the grouped view: decide if the test pins the grouped behaviour on purpose; if yes, give its payload a second group or clear `m.loneAutoDrill` before the payload; if no, assert the drilled screen
-- [ ] record each changed test and the reason in this plan with ➕
+- [x] run `go test ./internal/tui/ -count=1` and list each failure
+- [x] for each failure that sends a one-group payload after a forward landing and asserts the grouped view: decide if the test pins the grouped behaviour on purpose; if yes, give its payload a second group or clear `m.loneAutoDrill` before the payload; if no, assert the drilled screen
+- [x] record each changed test and the reason in this plan with ➕
 - ➕ `TestGroupedDrillOut_SingleProjectHostSpendsTheTargetItCannotUse` (done early, in the Task 3 commit): `groupedHostModel` builds a standalone `NewModel`, which now arms `loneAutoDrill`. The test pins the grouped drill-out on a one-project host on purpose, so the helper clears `m.loneAutoDrill` beside `m.groupFoldPending = false` ("already landed")
-- [ ] run `go test ./internal/tui/ -count=1` — all pass
+- [x] run `go test ./internal/tui/ -count=1` — all pass
 
 ### Task 6: Verify acceptance criteria
-- [ ] verify a one-project remote host lands on the drilled screen, and `esc` returns to the server list in one step
-- [ ] verify a multi-project host and a project + unmanaged host still land on the grouped view
-- [ ] verify every row of the edge-case table has a test; mutate the `len(groups) == 1` check and the drill-out non-arm and confirm a test fails for each
-- [ ] run full test suite: `go test ./... -count=1`
-- [ ] run `go vet ./...` and `go build -o cdeploy .`
+- [x] verify a one-project remote host lands on the drilled screen, and `esc` returns to the server list in one step
+- [x] verify a multi-project host and a project + unmanaged host still land on the grouped view
+- [x] verify every row of the edge-case table has a test; mutate the `len(groups) == 1` check and the drill-out non-arm and confirm a test fails for each
+- [x] run full test suite: `go test ./... -count=1`
+- [x] run `go vet ./...` and `go build -o cdeploy .`
+- ➕ mutation `!groups[0].proj.Unmanaged` removed survived, because `ConfigDir != ""` also refuses `(unmanaged)`: added `TestLoneAutoDrill/*/lone_unmanaged_with_a_compose_dir_stays_grouped`
+- ➕ mutation `m.searchQuery == ""` removed survived: added `TestLoneAutoDrill/*/committed_search_query_during_the_flash` (state set by hand; the landing clears the search)
+- ➕ mutation `|| m.config != nil` removed from `canGoBack()` survived (a gap the grouped view had before this change): added `TestLoneDrilled_BackNavigation/config_only_{esc,q}`
+- ➕ the `len(groups) == 1` mutation uses `>= 1`, because removing the term panics on an empty list
 
 ### Task 7: [Final] Update documentation
 - [ ] `docs/architecture/tui-multi-project.md`: add a lone auto-drill section — the three arm sites, the spend site, the conditions, why the drill-out never arms, `loneDrilled` and its two readers, the accepted "new project not seen" limit; update the one-shot counts and the settle-site list

@@ -8646,7 +8646,11 @@ func loneConnectLandingWith(t *testing.T, factory ComposerFactory, loader Projec
 
 func loneLocalLanding(t *testing.T, factory ComposerFactory, loader ProjectLoader) Model {
 	t.Helper()
-	m := NewModel(nil, io.Discard, factory, testServers, mockConnectCb(&mockComposer{}), WithLocalProjectLoader(loader))
+	return loneLocalLandingFrom(t, NewModel(nil, io.Discard, factory, testServers, mockConnectCb(&mockComposer{}), WithLocalProjectLoader(loader)))
+}
+
+func loneLocalLandingFrom(t *testing.T, m Model) Model {
+	t.Helper()
 	installFakeTick(&m)
 	m.width, m.height = 120, 40
 	if m.screen != screenSelectServer || m.localComposer != nil {
@@ -8720,6 +8724,18 @@ func TestLoneAutoDrill(t *testing.T) {
 			name: "lone unmanaged stays grouped",
 			host: func(h *hostState) {
 				h.set([]compose.Project{{Name: compose.UnmanagedProjectName, Unmanaged: true}},
+					map[string]map[string]runner.ServiceStatus{compose.UnmanagedProjectName: {"watchtower": {Running: true}}})
+			},
+			check: func(t *testing.T, m Model) {
+				if len(m.svcGroups) != 1 || !m.svcGroups[0].proj.Unmanaged {
+					t.Errorf("groups = %v, want the lone (unmanaged) group", groupShape(m.svcGroups))
+				}
+			},
+		},
+		{
+			name: "lone unmanaged with a compose dir stays grouped",
+			host: func(h *hostState) {
+				h.set([]compose.Project{{Name: compose.UnmanagedProjectName, Unmanaged: true, ConfigDir: "/srv/stray"}},
 					map[string]map[string]runner.ServiceStatus{compose.UnmanagedProjectName: {"watchtower": {Running: true}}})
 			},
 			check: func(t *testing.T, m Model) {
@@ -8812,6 +8828,18 @@ func TestLoneAutoDrill(t *testing.T) {
 			check: func(t *testing.T, m Model) {
 				if !m.searching {
 					t.Error("the payload must leave the search input open")
+				}
+			},
+		},
+		{
+			name: "committed search query during the flash",
+			run: func(t *testing.T, m Model, h *hostState) (Model, tea.Cmd) {
+				m.searchQuery = "api"
+				return loneArrival(m)
+			},
+			check: func(t *testing.T, m Model) {
+				if m.searchQuery != "api" {
+					t.Errorf("searchQuery = %q, want the committed query %q kept", m.searchQuery, "api")
 				}
 			},
 		},
@@ -8925,6 +8953,9 @@ func TestLoneDrilled_BackNavigation(t *testing.T) {
 	standalone := func(t *testing.T, factory ComposerFactory, loader ProjectLoader, _ *bool) Model {
 		return loneStandaloneLanding(t, factory, loader)
 	}
+	configOnly := func(t *testing.T, factory ComposerFactory, loader ProjectLoader, _ *bool) Model {
+		return loneLocalLandingFrom(t, NewModel(nil, io.Discard, factory, nil, nil, WithConfig(&config.Config{}), WithLocalProjectLoader(loader)))
+	}
 	for _, tc := range []struct {
 		name           string
 		land           landFn
@@ -8937,6 +8968,8 @@ func TestLoneDrilled_BackNavigation(t *testing.T) {
 		{name: "connect q", land: connect, key: "q", wantBack: true, wantDisconnect: true},
 		{name: "local entry esc", land: local, key: "esc", wantBack: true},
 		{name: "local entry q", land: local, key: "q", wantBack: true},
+		{name: "config only esc", land: configOnly, key: "esc", wantBack: true},
+		{name: "config only q", land: configOnly, key: "q", wantBack: true},
 		{name: "standalone esc", land: standalone, key: "esc"},
 		{name: "standalone q", land: standalone, key: "q", wantQuit: true},
 	} {
