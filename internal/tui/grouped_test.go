@@ -4518,19 +4518,20 @@ func TestGroupedSelectionRestore_KeysStayQualifiedPerProject(t *testing.T) {
 	}
 }
 
-// The three grouped-landing one-shots and the two drill-in snapshots are
-// departure-site state: the invariant is LOCAL to each navigation site rather
-// than emergent from whatever svcGroups happens to hold. All five ride
-// clearContainerScreen, so the sites that carry one PAST it are the interesting
-// rows: the landing body re-arms the fold, and the drill-out esc restores both
-// snapshots and arms the cursor target and the lone-landing skip right after
-// it. drillIntoGroup is the one site with no clearContainerScreen behind it, so
-// it disarms the three one-shots by hand — any one surviving a drill-in would
-// fire on some later grouped payload the user reached another way — and it is
-// also the ONE site that WRITES either snapshot.
+// The four grouped-landing one-shots, the loneDrilled marker and the two
+// drill-in snapshots are departure-site state: the invariant is LOCAL to each
+// navigation site rather than emergent from whatever svcGroups happens to hold.
+// All seven ride clearContainerScreen, so the sites that carry one PAST it are
+// the interesting rows: the landing body re-arms the fold, and the drill-out
+// esc restores both snapshots and arms the cursor target and the lone-landing
+// skip right after it. drillIntoGroup is the one site with no
+// clearContainerScreen behind it, so it disarms the four one-shots and the
+// marker by hand — any one surviving a drill-in would fire on some later
+// grouped payload the user reached another way — and it is also the ONE site
+// that WRITES either snapshot.
 //
-// ONE row per site covers ALL FIVE fields: a new navigation site that settles
-// only some of them fails here, rather than in whichever of five parallel
+// ONE row per site covers ALL SEVEN fields: a new navigation site that settles
+// only some of them fails here, rather than in whichever of seven parallel
 // tables nobody remembered to edit.
 func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 	stale := svcRowID{proj: "blog", header: true}
@@ -4559,6 +4560,8 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.groupFoldRestore = staleFolds
 				m.groupSelectionRestore = stalePicks
 				m.loneLandingSkip = true
+				m.loneAutoDrill = true
+				m.loneDrilled = true
 				// The host plan this site has to capture as it clears.
 				m = tickRows(t, m, 1)
 				m.svcCursor = headerIndexFor(t, m.svcEntries, 1)
@@ -4580,6 +4583,8 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.groupFoldRestore = staleFolds
 				m.groupSelectionRestore = stalePicks
 				m.loneLandingSkip = true
+				m.loneAutoDrill = true
+				m.loneDrilled = true
 				m.backToServerScreen()
 				return m
 			},
@@ -4594,6 +4599,8 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.groupFoldRestore = staleFolds
 				m.groupSelectionRestore = stalePicks
 				m.loneLandingSkip = true
+				m.loneAutoDrill = true
+				m.loneDrilled = true
 				updated, _ := m.Update(connectResultMsg{err: errors.New("ssh: connect refused")})
 				return updated.(Model)
 			},
@@ -4607,6 +4614,8 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.groupFoldRestore = staleFolds
 				m.groupSelectionRestore = stalePicks
 				m.loneLandingSkip = true
+				m.loneAutoDrill = true
+				m.loneDrilled = true
 				updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 				m = updated.(Model)
 				if m.grouped {
@@ -4626,6 +4635,8 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.groupFoldRestore = staleFolds
 				m.groupSelectionRestore = stalePicks
 				m.loneLandingSkip = true
+				m.loneAutoDrill = true
+				m.loneDrilled = true
 				updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 				m = updated.(Model)
 				if !m.drilledFromHost || m.projName != "" {
@@ -4675,6 +4686,9 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 			}
 			if got := m.loneLandingSkip; got != tc.wantSkip {
 				t.Errorf("loneLandingSkip = %v, want %v", got, tc.wantSkip)
+			}
+			if m.loneAutoDrill || m.loneDrilled {
+				t.Errorf("loneAutoDrill = %v loneDrilled = %v, want both false", m.loneAutoDrill, m.loneDrilled)
 			}
 		})
 	}
@@ -8610,8 +8624,13 @@ func serverEntryIndex(t *testing.T, m Model, kind serverEntryKind) int {
 
 func loneConnectLanding(t *testing.T, factory ComposerFactory, loader ProjectLoader) Model {
 	t.Helper()
+	return loneConnectLandingWith(t, factory, loader, func() error { return nil })
+}
+
+func loneConnectLandingWith(t *testing.T, factory ComposerFactory, loader ProjectLoader, disconnect func() error) Model {
+	t.Helper()
 	connect := func(config.Server) (*exec.Cmd, ComposerFactory, ProjectLoader, func() error) {
-		return exec.Command("true"), factory, loader, func() error { return nil }
+		return exec.Command("true"), factory, loader, disconnect
 	}
 	m := NewModel(nil, io.Discard, mockFactory(&mockComposer{}), testServers, connect)
 	installFakeTick(&m)
@@ -8892,5 +8911,91 @@ func TestLoneAutoDrill(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestLoneDrilled_BackNavigation(t *testing.T) {
+	type landFn func(t *testing.T, factory ComposerFactory, loader ProjectLoader, disconnected *bool) Model
+	connect := func(t *testing.T, factory ComposerFactory, loader ProjectLoader, disconnected *bool) Model {
+		return loneConnectLandingWith(t, factory, loader, func() error { *disconnected = true; return nil })
+	}
+	local := func(t *testing.T, factory ComposerFactory, loader ProjectLoader, _ *bool) Model {
+		return loneLocalLanding(t, factory, loader)
+	}
+	standalone := func(t *testing.T, factory ComposerFactory, loader ProjectLoader, _ *bool) Model {
+		return loneStandaloneLanding(t, factory, loader)
+	}
+	for _, tc := range []struct {
+		name           string
+		land           landFn
+		key            string
+		wantBack       bool
+		wantDisconnect bool
+		wantQuit       bool
+	}{
+		{name: "connect esc", land: connect, key: "esc", wantBack: true, wantDisconnect: true},
+		{name: "connect q", land: connect, key: "q", wantBack: true, wantDisconnect: true},
+		{name: "local entry esc", land: local, key: "esc", wantBack: true},
+		{name: "local entry q", land: local, key: "q", wantBack: true},
+		{name: "standalone esc", land: standalone, key: "esc"},
+		{name: "standalone q", land: standalone, key: "q", wantQuit: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g, projects := loneGroupedFixture()
+			disconnected := false
+			m := tc.land(t, newDrillFactory(g).factory(), func(context.Context) ([]compose.Project, error) { return projects, nil }, &disconnected)
+			m, _ = loneArrival(m)
+			if m.grouped || !m.loneDrilled {
+				t.Fatalf("precondition: the lone payload must auto-drill, got grouped=%v loneDrilled=%v", m.grouped, m.loneDrilled)
+			}
+
+			if got := m.canGoBack(); got != tc.wantBack {
+				t.Errorf("canGoBack() = %v, want %v", got, tc.wantBack)
+			}
+			wantLabel := "q quit"
+			if tc.wantBack {
+				wantLabel = "q back"
+			}
+			if line1, _ := m.containerHelpLines(); !strings.Contains(line1, wantLabel) {
+				t.Errorf("footer line = %q, want it to contain %q", line1, wantLabel)
+			}
+
+			m, cmd := deliver(m, keyMsgFor(tc.key))
+
+			switch {
+			case tc.wantQuit:
+				if cmd == nil {
+					t.Fatal("q on the standalone root must quit, got no command")
+				}
+				if _, ok := cmd().(tea.QuitMsg); !ok {
+					t.Errorf("q command = %T, want tea.QuitMsg", cmd())
+				}
+			case tc.wantBack:
+				if m.screen != screenSelectServer || m.grouped {
+					t.Fatalf("screen = %v grouped = %v, want the server list in one step", m.screen, m.grouped)
+				}
+				if m.loneDrilled || m.projName != "" || m.disconnectFunc != nil {
+					t.Errorf("loneDrilled = %v projName = %q disconnectFunc set = %v, want all cleared",
+						m.loneDrilled, m.projName, m.disconnectFunc != nil)
+				}
+				if tc.wantDisconnect {
+					if cmd == nil {
+						t.Fatal("the back step from a remote session must run the disconnect")
+					}
+					cmd()
+					if !disconnected {
+						t.Error("the disconnect callback was not invoked")
+					}
+				}
+			default:
+				if m.screen != screenSelectContainers || m.grouped || !m.loneDrilled || m.projName != "shop" {
+					t.Errorf("screen = %v grouped = %v loneDrilled = %v projName = %q, want the drilled root unchanged",
+						m.screen, m.grouped, m.loneDrilled, m.projName)
+				}
+				if cmd != nil {
+					t.Errorf("esc on the standalone root returned %T, want no command", cmd())
+				}
+			}
+		})
 	}
 }

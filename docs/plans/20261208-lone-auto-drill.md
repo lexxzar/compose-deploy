@@ -62,7 +62,7 @@
      - else (the factory refused): continue the normal grouped path with the installed groups.
   3. The ConfigDir check runs BEFORE the call, so `drillIntoGroup` never sets `warnNoComposeDir` here.
 - Clears of `loneDrilled`: `clearContainerScreen()` (covers `enterGroupedContainers()`, `backToServerScreen()`, the fast track, the connect failure path); by hand in `drillIntoGroup()`.
-- `canGoBack()` drilled branch: `if m.loneDrilled { return len(m.servers) > 0 || m.config != nil }`, then `return m.drilledFromHost`.
+- `canGoBack()`: the grouped condition becomes `m.grouped || m.loneDrilled` (it returns `len(m.servers) > 0 || m.config != nil`); the drilled branch then returns `m.drilledFromHost`.
 - Container `esc`, after the search clear and the grouped branch, BEFORE the `drilledFromHost` branch: `if m.loneDrilled { if m.canGoBack() { cmd := m.backToServerScreen(); return m, cmd }; return m, nil }`.
 - Unchanged: the fast track and `loneLandingSkip`, the named-project drill-out, `groupsHaveHeaders()`, the footer and `?` tables (they read `canGoBack()`).
 
@@ -112,12 +112,12 @@ Order change: Task 2 runs after Task 3. The Task 1 and Task 2 tests do not compi
 **Files:**
 - Modify: `internal/tui/grouped_test.go`
 
-- [ ] add test `TestLoneDrilled_BackNavigation`: after an auto-drill from the connect landing, `esc` → `screenSelectServer`, disconnect callback called; same for `q`
-- [ ] add case: auto-drill from the "Local" entry, `esc` → `screenSelectServer`
-- [ ] add case: standalone auto-drill — `esc` keeps `screenSelectContainers`, `q` returns `tea.Quit`
-- [ ] add footer assertions: `containerHelpLines()` shows `q back` with servers and `q quit` on standalone; `canGoBack()` matches
-- [ ] extend `TestGroupedOneShots_SettledAtEveryNavigationSite`: arm a stale `loneAutoDrill = true` and `loneDrilled = true` in every case that arms the other stale one-shots, expect both false after each navigation site
-- [ ] run `go test ./internal/tui/ -run 'LoneDrilled|OneShots' -count=1` — confirm the new cases fail (expected until Task 3 and Task 4)
+- [x] add test `TestLoneDrilled_BackNavigation`: after an auto-drill from the connect landing, `esc` → `screenSelectServer`, disconnect callback called; same for `q`
+- [x] add case: auto-drill from the "Local" entry, `esc` → `screenSelectServer`
+- [x] add case: standalone auto-drill — `esc` keeps `screenSelectContainers`, `q` returns `tea.Quit`
+- [x] add footer assertions: `containerHelpLines()` shows `q back` with servers and `q quit` on standalone; `canGoBack()` matches
+- [x] extend `TestGroupedOneShots_SettledAtEveryNavigationSite`: arm a stale `loneAutoDrill = true` and `loneDrilled = true` in every case that arms the other stale one-shots, expect both false after each navigation site
+- [x] run `go test ./internal/tui/ -run 'LoneDrilled|OneShots' -count=1` — confirm the new cases fail (expected until Task 3 and Task 4)
 
 ### Task 3: Add the fields, the arm sites and the spend site
 
@@ -135,9 +135,10 @@ Order change: Task 2 runs after Task 3. The Task 1 and Task 2 tests do not compi
 **Files:**
 - Modify: `internal/tui/app.go`
 
-- [ ] `canGoBack()` drilled branch: return the grouped rule when `m.loneDrilled`, else `m.drilledFromHost`
-- [ ] container `esc`: add the `loneDrilled` branch before the `drilledFromHost` branch (`backToServerScreen()` when `canGoBack()`, else no-op)
-- [ ] run `go test ./internal/tui/ -run 'LoneDrilled|OneShots|FastTrack' -count=1 -v` — all pass
+- [x] `canGoBack()` drilled branch: return the grouped rule when `m.loneDrilled`, else `m.drilledFromHost`
+- [x] container `esc`: add the `loneDrilled` branch before the `drilledFromHost` branch (`backToServerScreen()` when `canGoBack()`, else no-op)
+- [x] run `go test ./internal/tui/ -run 'LoneDrilled|OneShots|FastTrack' -count=1 -v` — all pass
+- ➕ deviation: `canGoBack()` uses `if m.grouped || m.loneDrilled` instead of a separate `loneDrilled` branch. The grouped branch already holds the same expression, so it occurs once and cannot drift. The behaviour is the same
 
 ### Task 5: Fix the existing tests the auto-drill changes
 

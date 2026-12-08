@@ -2713,6 +2713,13 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			}
+			if m.loneDrilled {
+				if m.canGoBack() {
+					cmd := m.backToServerScreen()
+					return m, cmd
+				}
+				return m, nil
+			}
 			if m.drilledFromHost {
 				// Drill out: the grouped host view is the screen above a
 				// single project now, so esc goes there rather than to a
@@ -7445,7 +7452,7 @@ func (m Model) canGoBack() bool {
 	case screenSelectServer:
 		return false
 	case screenSelectContainers:
-		if m.grouped {
+		if m.grouped || m.loneDrilled {
 			// The grouped host view is the screen under the server picker, so
 			// it carries that position's rule: esc goes back to the server
 			// list when there is one, and the screen is
