@@ -27,8 +27,11 @@ The widths, with the two-space indent the site adds:
 | `no rollback snapshot for: <names>` | unbounded | any width, on enough services |
 | `no longer in the compose file: <names>` | unbounded | any width, on enough services |
 | `exec failed: <err>` | unbounded | any width, on a long docker error |
+| `rollback unavailable: <err>` | unbounded | any width, on a long docker error |
+| `could not open <proj>: <err>` | unbounded | any width, on a long docker error |
+| `not in the compose file: <names>` | unbounded | any width, on enough services |
 
-The three constants need a narrow pane. The three formatted ones do not: they interpolate a
+The three constants need a narrow pane. The formatted ones do not: they interpolate a
 `strings.Join(…, ", ")` of service names or a raw docker error, so there is no width at which they are safe.
 
 The fix is one `clampToWidth(…, m.width)` around the rendered string at that one site, which closes every row
@@ -40,6 +43,14 @@ widest warning since the grouped host view landed; `warnAllSelectableFolded` is 
 made the class easier to hit, because the grouped view lands folded and `a` is a plausible first keystroke.
 Flagged in review of that change and deliberately left out of scope: a warning-string addition should not
 carry a renderer fix, and the fix wants its own test.
+
+**The lone auto-drill (2026-12-08) added two more formatted writers.** Both are its fall-backs from a
+`loneDrilled` visit to the grouped view, in the `servicesMsg` handler: `could not open <proj>: <err>` on a
+failed drilled `loadServices` (the error is a raw docker or ssh message, which can be multi-line), and
+`not in the compose file: <names>` on the orphan check. Both are written AFTER `enterGroupedContainers()`,
+so the first grouped frame after a fall-back carries them. The same one-line clamp closes both; no
+separate fix is needed. (The other line numbers in this file are stale; the warning write is now at
+`internal/tui/app.go:8047`, and the two soft-warning slots at `:8056` and `:8058`.)
 
 **Unresolved — decide the scope before the edit.** The two soft-warning slots immediately below
 (`Stats unavailable: %v` at `:7435` and `updates: %s` at `:7437`) have exactly the same shape, the same
