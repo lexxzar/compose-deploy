@@ -422,12 +422,12 @@ type Model struct {
 	// by the local fast track from the server picker. It is the drilled
 	// screen's canGoBack rule: esc drills back out to the host view.
 	//
-	// It is false for the ONE drilled screen with nothing underneath it: a
-	// standalone `cdeploy` launched in a directory that holds a compose file,
-	// with no servers configured. That screen is a root — q quits and esc does
-	// nothing — and no predicate derivable from the composer, the factory or
-	// the group list can tell it apart from a drill-in, so the entry sites
-	// record it instead.
+	// It is false on a drilled screen with no grouped view under it: a
+	// loneDrilled visit, or a standalone `cdeploy` launched in a directory that
+	// holds a compose file, with no servers configured. That second screen is a
+	// root — q quits and esc does nothing — and no predicate derivable from the
+	// composer, the factory or the group list can tell it apart from a
+	// drill-in, so the entry sites record it instead.
 	drilledFromHost bool
 	loneDrilled     bool
 
@@ -1337,6 +1337,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		drill := m.loneAutoDrill
 		m.loneAutoDrill = false
 		if msg.err != nil {
+			if !msg.groupedPayload && m.loneDrilled {
+				proj := m.projName
+				cmd := m.enterGroupedContainers()
+				m.warning = fmt.Sprintf("could not open %s: %v", proj, msg.err)
+				return m, cmd
+			}
 			m.svcErr = msg.err
 			return m, nil
 		}
@@ -1352,6 +1358,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if drill && len(groups) == 1 && !groups[0].proj.Unmanaged && groups[0].proj.ConfigDir != "" &&
 				!m.containerSubStateActive() && !m.helpOpen && m.searchQuery == "" {
 				m.setGroups(groups)
+				m.svcStatus = flattenQualified(msg.hostStatus)
 				cmd := m.drillIntoGroup(0)
 				if !m.grouped {
 					m.drilledFromHost = false
@@ -1416,7 +1423,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// fetch dispatch. It is safe because it is inseparable from the Cmd
 			// whose statsMsg clears the flag again, and that Cmd is bounded by
 			// groupedStatsTimeout so the message cannot fail to arrive. Every
-			// other path out of this handler leaves the clear above standing.
+			// other path out of this handler leaves the clear above standing
+			// or dispatches a fetch of its own.
 			if cmd := m.groupedStatsCmd(msg.hostGrouper, msg.hostEntries); cmd != nil {
 				m.refreshInFlight = true
 				return m, cmd
@@ -2705,16 +2713,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.fixSvcOffset()
 				return m, nil
 			}
-			if m.grouped {
+			if m.grouped || m.loneDrilled {
 				if m.canGoBack() {
 					// Hoisted: pointer receiver, same m as the return.
-					cmd := m.backToServerScreen()
-					return m, cmd
-				}
-				return m, nil
-			}
-			if m.loneDrilled {
-				if m.canGoBack() {
 					cmd := m.backToServerScreen()
 					return m, cmd
 				}
@@ -6782,8 +6783,8 @@ func (m *Model) drillIntoGroup(gi int) tea.Cmd {
 		return nil
 	}
 	m.grouped = false
-	// This site does not call clearContainerScreen, so it disarms the three
-	// grouped-landing one-shots by hand.
+	// This site does not call clearContainerScreen, so it disarms the four
+	// grouped-landing one-shots and the loneDrilled marker by hand.
 	m.groupFoldPending = false
 	m.groupCursorPending = svcRowID{}
 	m.loneLandingSkip = false

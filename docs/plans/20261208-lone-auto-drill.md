@@ -57,13 +57,15 @@
   1. `drill := m.loneAutoDrill; m.loneAutoDrill = false` — ABOVE the `msg.err` return, so an error payload spends it too.
   2. In the `groupedPayload` branch, after the `loneLandingSkip` check: when `drill && len(groups) == 1 && !groups[0].proj.Unmanaged && groups[0].proj.ConfigDir != "" && !m.containerSubStateActive() && !m.helpOpen && m.searchQuery == ""`:
      - `m.setGroups(groups)`
+     - `m.svcStatus = flattenQualified(msg.hostStatus)` (code review: else the first drilled frame shows every service as stopped until `loadServices` arrives)
      - `cmd := m.drillIntoGroup(0)` (hoisted, pointer receiver)
      - if `!m.grouped`: set `m.drilledFromHost = false`, `m.loneDrilled = true`, `m.groupFoldRestore = nil`, `m.groupSelectionRestore = nil`; return `m, cmd` — BEFORE the fold, cursor, selection and `groupedStatsCmd` chain.
      - else (the factory refused): continue the normal grouped path with the installed groups.
   3. The ConfigDir check runs BEFORE the call, so `drillIntoGroup` never sets `warnNoComposeDir` here.
 - Clears of `loneDrilled`: `clearContainerScreen()` (covers `enterGroupedContainers()`, `backToServerScreen()`, the fast track, the connect failure path); by hand in `drillIntoGroup()`.
 - `canGoBack()`: the grouped condition becomes `m.grouped || m.loneDrilled` (it returns `len(m.servers) > 0 || m.config != nil`); the drilled branch then returns `m.drilledFromHost`.
-- Container `esc`, after the search clear and the grouped branch, BEFORE the `drilledFromHost` branch: `if m.loneDrilled { if m.canGoBack() { cmd := m.backToServerScreen(); return m, cmd }; return m, nil }`.
+- Container `esc`, after the search clear: the grouped condition becomes `m.grouped || m.loneDrilled` (code review: the two blocks were identical), BEFORE the `drilledFromHost` branch: `backToServerScreen()` when `canGoBack()`, else no-op.
+- Failed drilled load (user decision after code review): in the drilled `servicesMsg` error branch, when `m.loneDrilled`, call `enterGroupedContainers()`, do NOT arm `loneAutoDrill`, and set `m.warning` to `could not open <proj>: <err>` AFTER the landing call. Reason: `ConfigDir != ""` does not prove the compose file is readable (root-owned dir over SSH, deleted dir with live containers). A drilled `statusMsg` (5s refresh) error keeps the normal `svcErr` screen.
 - Unchanged: the fast track and `loneLandingSkip`, the named-project drill-out, `groupsHaveHeaders()`, the footer and `?` tables (they read `canGoBack()`).
 
 | Case | Result |
@@ -77,6 +79,8 @@
 | stale-session payload | dropped; the next current payload drills |
 | `?` or `/` open when the payload arrives | grouped view, flag spent |
 | `drillIntoGroup` refuses (factory returns nil) | normal grouped path |
+| the drilled `loadServices` fails on a `loneDrilled` visit | grouped view with a `could not open` warning; no re-arm |
+| a drilled 5s refresh fails on a `loneDrilled` visit | `svcErr` screen; `esc`/`q` go to the server list |
 | drill-out `esc` (fast track or named project) | never arms; no loop |
 | `esc`/`q` on `loneDrilled` with servers or config | server list in one step, disconnect runs |
 | `esc`/`q` on `loneDrilled`, standalone | `esc` no-op, `q` quits |
@@ -163,6 +167,7 @@ Order change: Task 2 runs after Task 3. The Task 1 and Task 2 tests do not compi
 - ➕ the `len(groups) == 1` mutation uses `>= 1`, because removing the term panics on an empty list
 
 ### Task 7: [Final] Update documentation
+- ➕ out of scope (house rule 2): `m.warning` is rendered unclamped (`app.go` view, `warningStyle.Render(m.warning)`). A multi-line docker error in `could not open`, `exec failed` or `rollback unavailable` can use more than the one row `svcVisibleCount()` reserves. Record it in `docs/backlog/`
 - ➕ out of scope (house rule 2): `TestGroupedUpdates_DrillInReplaysCachedEntry` (`internal/tui/grouped_test.go`) calls `cmd()` on a `tea.Batch`, which returns a `tea.BatchMsg` and runs nothing, so its "no second `CheckUpdates`" check cannot fail. Record it in `docs/backlog/`, do not fix it here
 - [ ] `docs/architecture/tui-multi-project.md`: add a lone auto-drill section — the three arm sites, the spend site, the conditions, why the drill-out never arms, `loneDrilled` and its two readers, the accepted "new project not seen" limit; update the one-shot counts and the settle-site list
 - [ ] `docs/architecture/tui-help-overlay.md`: update the `canGoBack()` and `q` root rule for `loneDrilled`

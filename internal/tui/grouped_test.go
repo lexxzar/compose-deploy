@@ -8707,6 +8707,11 @@ func TestLoneAutoDrill(t *testing.T) {
 		{
 			name:      "lone project drills",
 			wantDrill: true,
+			check: func(t *testing.T, m Model) {
+				if !m.svcStatus[svcKey("shop", "api")].Running {
+					t.Errorf("svcStatus = %v, want shop/api running on the first drilled frame", m.svcStatus)
+				}
+			},
 		},
 		{
 			name: "project and unmanaged stay grouped",
@@ -8811,8 +8816,8 @@ func TestLoneAutoDrill(t *testing.T) {
 				return loneArrival(m)
 			},
 			check: func(t *testing.T, m Model) {
-				if !m.helpOpen {
-					t.Error("the payload must leave the overlay open")
+				if m.composer != nil {
+					t.Errorf("composer = %T, want none bound on the grouped view", m.composer)
 				}
 			},
 		},
@@ -8956,9 +8961,19 @@ func TestLoneDrilled_BackNavigation(t *testing.T) {
 	configOnly := func(t *testing.T, factory ComposerFactory, loader ProjectLoader, _ *bool) Model {
 		return loneLocalLandingFrom(t, NewModel(nil, io.Discard, factory, nil, nil, WithConfig(&config.Config{}), WithLocalProjectLoader(loader)))
 	}
+	failedRefresh := func(t *testing.T, m Model) Model {
+		m, _ = deliver(m, m.loadServices()())
+		m.composer.(*capableComposer).statusErr = errors.New("ssh: connection reset")
+		m, _ = deliver(m, m.statusRefreshCmd()())
+		if m.svcErr == nil || m.grouped || !m.loneDrilled {
+			t.Fatalf("precondition: a failed refresh must show the drilled error screen, got svcErr=%v grouped=%v loneDrilled=%v", m.svcErr, m.grouped, m.loneDrilled)
+		}
+		return m
+	}
 	for _, tc := range []struct {
 		name           string
 		land           landFn
+		before         func(t *testing.T, m Model) Model
 		key            string
 		wantBack       bool
 		wantDisconnect bool
@@ -8966,6 +8981,8 @@ func TestLoneDrilled_BackNavigation(t *testing.T) {
 	}{
 		{name: "connect esc", land: connect, key: "esc", wantBack: true, wantDisconnect: true},
 		{name: "connect q", land: connect, key: "q", wantBack: true, wantDisconnect: true},
+		{name: "connect esc on the error screen", land: connect, before: failedRefresh, key: "esc", wantBack: true, wantDisconnect: true},
+		{name: "connect q on the error screen", land: connect, before: failedRefresh, key: "q", wantBack: true, wantDisconnect: true},
 		{name: "local entry esc", land: local, key: "esc", wantBack: true},
 		{name: "local entry q", land: local, key: "q", wantBack: true},
 		{name: "config only esc", land: configOnly, key: "esc", wantBack: true},
@@ -8980,6 +8997,9 @@ func TestLoneDrilled_BackNavigation(t *testing.T) {
 			m, _ = loneArrival(m)
 			if m.grouped || !m.loneDrilled {
 				t.Fatalf("precondition: the lone payload must auto-drill, got grouped=%v loneDrilled=%v", m.grouped, m.loneDrilled)
+			}
+			if tc.before != nil {
+				m = tc.before(t, m)
 			}
 
 			if got := m.canGoBack(); got != tc.wantBack {
@@ -9190,6 +9210,57 @@ func TestLoneDrilled_SurvivesRoundTrips(t *testing.T) {
 			m = tc.trip(t, m)
 
 			assertLoneDrilledBackToServers(t, m)
+		})
+	}
+}
+
+func TestLoneAutoDrill_FailedDrilledLoadFallsBackToTheGroupedView(t *testing.T) {
+	for _, landing := range []struct {
+		name string
+		land func(t *testing.T, factory ComposerFactory, loader ProjectLoader) Model
+	}{
+		{"connect", loneConnectLanding},
+		{"local entry", loneLocalLanding},
+		{"standalone", loneStandaloneLanding},
+	} {
+		t.Run(landing.name, func(t *testing.T) {
+			g, projects := loneGroupedFixture()
+			f := newDrillFactory(g)
+			shop := &capableComposer{proj: "shop"}
+			shop.err = errors.New("open /srv/shop/compose.yaml: permission denied")
+			f.made["shop"] = shop
+			m := landing.land(t, f.factory(), func(context.Context) ([]compose.Project, error) { return projects, nil })
+			m, _ = loneArrival(m)
+			if m.grouped || !m.loneDrilled {
+				t.Fatalf("precondition: the lone payload must auto-drill, got grouped=%v loneDrilled=%v", m.grouped, m.loneDrilled)
+			}
+
+			m, cmd := deliver(m, m.loadServices()())
+
+			if m.screen != screenSelectContainers || !m.grouped {
+				t.Fatalf("screen = %v grouped = %v, want the grouped view", m.screen, m.grouped)
+			}
+			if m.loneDrilled || m.loneAutoDrill {
+				t.Errorf("loneDrilled = %v loneAutoDrill = %v, want both false", m.loneDrilled, m.loneAutoDrill)
+			}
+			if m.svcErr != nil {
+				t.Errorf("svcErr = %v, want the error in the warning slot", m.svcErr)
+			}
+			if !strings.Contains(m.warning, "permission denied") {
+				t.Errorf("warning = %q, want it to carry the load error", m.warning)
+			}
+			if cmd == nil {
+				t.Error("the fallback must dispatch the grouped load")
+			}
+
+			m, _ = loneArrival(m)
+
+			if !m.grouped || m.loneDrilled || len(m.svcEntries) == 0 {
+				t.Errorf("grouped = %v loneDrilled = %v rows = %d, want the grouped view to stay", m.grouped, m.loneDrilled, len(m.svcEntries))
+			}
+			if !strings.Contains(m.View(), "permission denied") {
+				t.Error("the grouped frame must show the load error")
+			}
 		})
 	}
 }
