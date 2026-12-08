@@ -24,7 +24,7 @@
 - **CRITICAL: all tests must pass before starting next task** - no exceptions
 - **CRITICAL: update this plan file when scope changes during implementation**
 - run tests after each change
-- no new long comments: a short field declaration note only (user style rule)
+- no new comments: the new fields carry no declaration note (user decision, 2026-12-08); only the existing one-shot count in the `clearContainerScreen()` comment is updated
 - work on a feature branch (`feat/lone-auto-drill`), never on `main`; commit only when the user asks
 
 ## Testing Strategy
@@ -93,17 +93,21 @@
 **Files:**
 - Modify: `internal/tui/grouped_test.go`
 
-- [ ] create branch `feat/lone-auto-drill` from `main`
-- [ ] add helper `loneGroupedFixture()`: a `mockGrouper` with ONE project (`ConfigDir` set) so the payload carries a `hostGrouper` seam and a stamped `hostEntries` listing (a hand-built payload makes `groupedStatsCmd` return nil and hides a drill placed after the stats chain)
-- [ ] add helpers for the three landings: connect success (`testServers` + `mockConnectCb`, deliver `connectResultMsg`), server-list "Local" entry with `localComposer == nil`, and `NewModel` standalone (no servers, nil composer)
-- [ ] add table test `TestLoneAutoDrill` from each landing: lone project drills (`!m.grouped`, `m.projName` set, `m.loneDrilled`, `!m.drilledFromHost`, returned cmd non-nil, `!m.loneAutoDrill`)
-- [ ] add cases: project + `(unmanaged)` stays grouped; lone `(unmanaged)` stays grouped; lone project with empty `ConfigDir` stays grouped and `m.warning == ""`; lone project with zero services drills
-- [ ] add cases: error payload spends the flag, then a 1-group payload keeps the grouped view; stale-session payload is dropped and a following current 1-group payload drills
-- [ ] add cases: `?` open during the flash → grouped view, flag spent; `/` input open during the flash → grouped view, flag spent; factory returning nil → grouped view with rows
-- [ ] add case: a named-project drill-out `esc` followed by a 1-group payload keeps the grouped view (the drill-out never arms)
-- [ ] run `go test ./internal/tui/ -run 'LoneAutoDrill' -count=1` — confirm the cases fail for the right reason (compile error on the missing fields first; expected until Task 3)
+- [x] create branch `feat/lone-auto-drill` from `main`
+- [x] add helper `loneGroupedFixture()`: a `mockGrouper` with ONE project (`ConfigDir` set) so the payload carries a `hostGrouper` seam and a stamped `hostEntries` listing (a hand-built payload makes `groupedStatsCmd` return nil and hides a drill placed after the stats chain)
+- [x] add helpers for the three landings: connect success (`testServers` + `mockConnectCb`, deliver `connectResultMsg`), server-list "Local" entry with `localComposer == nil`, and `NewModel` standalone (no servers, nil composer)
+- [x] add table test `TestLoneAutoDrill` from each landing: lone project drills (`!m.grouped`, `m.projName` set, `m.loneDrilled`, `!m.drilledFromHost`, returned cmd non-nil, `!m.loneAutoDrill`)
+- [x] add cases: project + `(unmanaged)` stays grouped; lone `(unmanaged)` stays grouped; lone project with empty `ConfigDir` stays grouped and `m.warning == ""`; lone project with zero services drills
+- [x] add cases: error payload spends the flag, then a 1-group payload keeps the grouped view; stale-session payload is dropped and a following current 1-group payload drills
+- [x] add cases: `?` open during the flash → grouped view, flag spent; `/` input open during the flash → grouped view, flag spent; factory returning nil → grouped view with rows
+- [x] add case: a named-project drill-out `esc` followed by a 1-group payload keeps the grouped view (the drill-out never arms)
+- [x] run `go test ./internal/tui/ -run 'LoneAutoDrill' -count=1` — confirm the cases fail for the right reason (compile error on the missing fields first; expected until Task 3)
+- ➕ premise fix: `mockConnectCb` returns a plain `mockComposer` factory (no `HostGrouper`), so the connect helper keeps `testServers` but uses its own callback that returns the fixture factory and loader
+- ➕ premise fix: the "Local" landing also needs `WithLocalProjectLoader(loader)`, because `entryLocal` resets `m.projectLoader` to `m.localProjectLoader`
 
 ### Task 2: Write the failing back-navigation tests
+
+Order change: Task 2 runs after Task 3. The Task 1 and Task 2 tests do not compile until Task 3 adds the fields, so the run pairs Task 1 with Task 3 and Task 2 with Task 4. Each commit then builds and passes.
 
 **Files:**
 - Modify: `internal/tui/grouped_test.go`
@@ -120,11 +124,11 @@
 **Files:**
 - Modify: `internal/tui/app.go`
 
-- [ ] add `loneAutoDrill bool` beside `loneLandingSkip` and `loneDrilled bool` beside `drilledFromHost`, each with a one-line declaration note
-- [ ] clear both in `clearContainerScreen()`; clear both by hand in `drillIntoGroup()` beside `loneLandingSkip`; update the one-shot count wording in the `clearContainerScreen()` comment
-- [ ] arm `m.loneAutoDrill = true` after `enterGroupedContainers()` at the `connectResultMsg` success site and the `entryLocal` site, and in the `NewModel` grouped branch
-- [ ] in the grouped `servicesMsg` branch: read and clear the flag beside `loneLandingSkip` (above the `msg.err` return); after the `loneLandingSkip` check, apply the drill decision from Technical Details and return before the stats chain
-- [ ] run `go test ./internal/tui/ -run 'LoneAutoDrill|OneShots' -count=1 -v` — all `TestLoneAutoDrill` cases pass
+- [x] add `loneAutoDrill bool` beside `loneLandingSkip` and `loneDrilled bool` beside `drilledFromHost`, with no declaration note (user decision: no new comments)
+- [x] clear both in `clearContainerScreen()`; clear both by hand in `drillIntoGroup()` beside `loneLandingSkip`; update the one-shot count wording in the `clearContainerScreen()` comment
+- [x] arm `m.loneAutoDrill = true` after `enterGroupedContainers()` at the `connectResultMsg` success site and the `entryLocal` site, and in the `NewModel` grouped branch
+- [x] in the grouped `servicesMsg` branch: read and clear the flag beside `loneLandingSkip` (above the `msg.err` return); after the `loneLandingSkip` check, apply the drill decision from Technical Details and return before the stats chain
+- [x] run `go test ./internal/tui/ -run 'LoneAutoDrill|OneShots' -count=1 -v` — all `TestLoneAutoDrill` cases pass
 
 ### Task 4: Route back navigation through `loneDrilled`
 
@@ -143,6 +147,7 @@
 - [ ] run `go test ./internal/tui/ -count=1` and list each failure
 - [ ] for each failure that sends a one-group payload after a forward landing and asserts the grouped view: decide if the test pins the grouped behaviour on purpose; if yes, give its payload a second group or clear `m.loneAutoDrill` before the payload; if no, assert the drilled screen
 - [ ] record each changed test and the reason in this plan with ➕
+- ➕ `TestGroupedDrillOut_SingleProjectHostSpendsTheTargetItCannotUse` (done early, in the Task 3 commit): `groupedHostModel` builds a standalone `NewModel`, which now arms `loneAutoDrill`. The test pins the grouped drill-out on a one-project host on purpose, so the helper clears `m.loneAutoDrill` beside `m.groupFoldPending = false` ("already landed")
 - [ ] run `go test ./internal/tui/ -count=1` — all pass
 
 ### Task 6: Verify acceptance criteria
