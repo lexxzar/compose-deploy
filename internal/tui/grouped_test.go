@@ -9032,3 +9032,164 @@ func TestLoneDrilled_BackNavigation(t *testing.T) {
 		})
 	}
 }
+
+func pumpCmd(m Model, cmd tea.Cmd) Model {
+	if cmd == nil {
+		return m
+	}
+	switch msg := cmd().(type) {
+	case nil, fakeTickMsg:
+		return m
+	case tea.BatchMsg:
+		for _, c := range msg {
+			m = pumpCmd(m, c)
+		}
+		return m
+	default:
+		m, _ = deliver(m, msg)
+		return m
+	}
+}
+
+func loneDrilledConnectModel(t *testing.T) (Model, *mockGrouper, *capableComposer, tea.Cmd) {
+	t.Helper()
+	g, projects := loneGroupedFixture()
+	f := newDrillFactory(g)
+	shop := &capableComposer{proj: "shop"}
+	shop.services = []string{"api", "db", "worker"}
+	shop.status = map[string]runner.ServiceStatus{"api": {Running: true}, "db": {}}
+	f.made["shop"] = shop
+	m := loneConnectLanding(t, f.factory(), func(context.Context) ([]compose.Project, error) { return projects, nil })
+	m, cmd := loneArrival(m)
+	if m.grouped || !m.loneDrilled {
+		t.Fatalf("precondition: the lone payload must auto-drill, got grouped=%v loneDrilled=%v", m.grouped, m.loneDrilled)
+	}
+	return m, g, shop, cmd
+}
+
+func assertLoneDrilledBackToServers(t *testing.T, m Model) {
+	t.Helper()
+	if m.screen != screenSelectContainers || m.grouped || !m.loneDrilled || m.projName != "shop" {
+		t.Fatalf("screen = %v grouped = %v loneDrilled = %v projName = %q, want the lone drilled screen",
+			m.screen, m.grouped, m.loneDrilled, m.projName)
+	}
+	if !m.canGoBack() {
+		t.Error("canGoBack() = false, want the server list as the parent")
+	}
+	m, _ = deliver(m, keyMsgFor("esc"))
+	if m.screen != screenSelectServer || m.grouped {
+		t.Errorf("esc: screen = %v grouped = %v, want the server list in one step", m.screen, m.grouped)
+	}
+}
+
+func TestLoneDrilled_DrilledFetchesKeepTheVisit(t *testing.T) {
+	m, g, shop, cmd := loneDrilledConnectModel(t)
+	hostCalls := g.statusCalls2
+
+	m = pumpCmd(m, cmd)
+
+	if got := modelServices(m); !slices.Contains(got, "worker") {
+		t.Errorf("services = %v, want the never-created %q from the compose file", got, "worker")
+	}
+	if shop.updatesCalls != 1 {
+		t.Errorf("shop CheckUpdates ran %d times, want the automatic scan once", shop.updatesCalls)
+	}
+	if m.refreshInFlight {
+		t.Fatal("refreshInFlight latched after the drilled fetch batch arrived")
+	}
+
+	m, tick := deliver(m, refreshTickMsg{})
+	if tick == nil {
+		t.Fatal("the 5s tick on the lone drilled screen dispatched nothing")
+	}
+	statusBefore := shop.statusCalls
+	m = pumpCmd(m, tick)
+
+	if shop.statusCalls != statusBefore+1 {
+		t.Errorf("tick made %d status calls through the project composer, want 1", shop.statusCalls-statusBefore)
+	}
+	if g.statusCalls2 != hostCalls {
+		t.Errorf("tick made %d host-wide status calls, want 0 on the drilled screen", g.statusCalls2-hostCalls)
+	}
+	assertLoneDrilledBackToServers(t, m)
+}
+
+func TestLoneDrilled_SurvivesRoundTrips(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		trip func(t *testing.T, m Model) Model
+	}{
+		{
+			name: "logs",
+			trip: func(t *testing.T, m Model) Model {
+				m, _ = deliver(m, keyMsgFor("l"))
+				if m.screen != screenLogs {
+					t.Fatalf("precondition: l must open the logs screen, got %v", m.screen)
+				}
+				m, _ = deliver(m, keyMsgFor("esc"))
+				return m
+			},
+		},
+		{
+			name: "inspect",
+			trip: func(t *testing.T, m Model) Model {
+				m, _ = deliver(m, keyMsgFor("i"))
+				if m.screen != screenInspect {
+					t.Fatalf("precondition: i must open the inspect screen, got %v", m.screen)
+				}
+				m, _ = deliver(m, keyMsgFor("esc"))
+				return m
+			},
+		},
+		{
+			name: "config",
+			trip: func(t *testing.T, m Model) Model {
+				m, _ = deliver(m, keyMsgFor("c"))
+				if m.screen != screenConfig {
+					t.Fatalf("precondition: c must open the config screen, got %v", m.screen)
+				}
+				m, _ = deliver(m, keyMsgFor("esc"))
+				return m
+			},
+		},
+		{
+			name: "exec",
+			trip: func(t *testing.T, m Model) Model {
+				m, _ = deliver(m, keyMsgFor("x"))
+				if !m.pendingExec {
+					t.Fatalf("precondition: x must arm the exec prompt, warning = %q", m.warning)
+				}
+				m, _ = deliver(m, tea.KeyMsg{Type: tea.KeyEnter})
+				m, cmd := deliver(m, execDoneMsg{})
+				return pumpCmd(m, cmd)
+			},
+		},
+		{
+			name: "operation",
+			trip: func(t *testing.T, m Model) Model {
+				m, _ = deliver(m, keyMsgFor(" "))
+				m, _ = deliver(m, keyMsgFor("s"))
+				if !m.confirming {
+					t.Fatalf("precondition: s must arm the confirmation, warning = %q", m.warning)
+				}
+				m, _ = deliver(m, tea.KeyMsg{Type: tea.KeyEnter})
+				if m.screen != screenProgress {
+					t.Fatalf("precondition: enter must open the progress screen, got %v", m.screen)
+				}
+				m = drainBatch(t, m)
+				m, cmd := deliver(m, keyMsgFor("esc"))
+				return pumpCmd(m, cmd)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _, _, cmd := loneDrilledConnectModel(t)
+			m = pumpCmd(m, cmd)
+			m.svcCursor = 0
+
+			m = tc.trip(t, m)
+
+			assertLoneDrilledBackToServers(t, m)
+		})
+	}
+}

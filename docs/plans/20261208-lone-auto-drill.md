@@ -163,6 +163,7 @@ Order change: Task 2 runs after Task 3. The Task 1 and Task 2 tests do not compi
 - ➕ the `len(groups) == 1` mutation uses `>= 1`, because removing the term panics on an empty list
 
 ### Task 7: [Final] Update documentation
+- ➕ out of scope (house rule 2): `TestGroupedUpdates_DrillInReplaysCachedEntry` (`internal/tui/grouped_test.go`) calls `cmd()` on a `tea.Batch`, which returns a `tea.BatchMsg` and runs nothing, so its "no second `CheckUpdates`" check cannot fail. Record it in `docs/backlog/`, do not fix it here
 - [ ] `docs/architecture/tui-multi-project.md`: add a lone auto-drill section — the three arm sites, the spend site, the conditions, why the drill-out never arms, `loneDrilled` and its two readers, the accepted "new project not seen" limit; update the one-shot counts and the settle-site list
 - [ ] `docs/architecture/tui-help-overlay.md`: update the `canGoBack()` and `q` root rule for `loneDrilled`
 - [ ] `CLAUDE.md`: the "landing, drill-in/out" paragraph names `loneAutoDrill` and `loneDrilled`; the `q` back-key paragraph ("drilled `canGoBack()` IS `m.drilledFromHost`") names `loneDrilled`
