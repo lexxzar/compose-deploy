@@ -3037,6 +3037,7 @@ func groupedHostModel(t *testing.T, g *mockGrouper, loader ProjectLoader) (Model
 	m.screen = screenSelectContainers
 	m.grouped = true
 	m.groupFoldPending = false // already landed; see groupedTestModel
+	m.loneAutoDrill = false
 	m.width, m.height = 120, 40
 	updated, _ := m.Update(m.loadGroups()())
 	return updated.(Model), f
@@ -4517,19 +4518,20 @@ func TestGroupedSelectionRestore_KeysStayQualifiedPerProject(t *testing.T) {
 	}
 }
 
-// The three grouped-landing one-shots and the two drill-in snapshots are
-// departure-site state: the invariant is LOCAL to each navigation site rather
-// than emergent from whatever svcGroups happens to hold. All five ride
-// clearContainerScreen, so the sites that carry one PAST it are the interesting
-// rows: the landing body re-arms the fold, and the drill-out esc restores both
-// snapshots and arms the cursor target and the lone-landing skip right after
-// it. drillIntoGroup is the one site with no clearContainerScreen behind it, so
-// it disarms the three one-shots by hand — any one surviving a drill-in would
-// fire on some later grouped payload the user reached another way — and it is
-// also the ONE site that WRITES either snapshot.
+// The four grouped-landing one-shots, the two lone-visit fields (loneDrilled,
+// loneHostServices) and the two drill-in snapshots are departure-site state:
+// the invariant is LOCAL to each navigation site rather than emergent from
+// whatever svcGroups happens to hold. All eight ride clearContainerScreen, so
+// the sites that carry one PAST it are the interesting rows: the landing body
+// re-arms the fold, and the drill-out esc restores both snapshots and arms the
+// cursor target and the lone-landing skip right after it. drillIntoGroup is
+// the one site with no clearContainerScreen behind it, so it disarms the four
+// one-shots and the two lone-visit fields by hand — any one surviving a
+// drill-in would fire on some later grouped payload the user reached another
+// way — and it is also the ONE site that WRITES either snapshot.
 //
-// ONE row per site covers ALL FIVE fields: a new navigation site that settles
-// only some of them fails here, rather than in whichever of five parallel
+// ONE row per site covers ALL EIGHT fields: a new navigation site that settles
+// only some of them fails here, rather than in whichever of eight parallel
 // tables nobody remembered to edit.
 func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 	stale := svcRowID{proj: "blog", header: true}
@@ -4558,6 +4560,9 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.groupFoldRestore = staleFolds
 				m.groupSelectionRestore = stalePicks
 				m.loneLandingSkip = true
+				m.loneAutoDrill = true
+				m.loneDrilled = true
+				m.loneHostServices = []string{"ghost"}
 				// The host plan this site has to capture as it clears.
 				m = tickRows(t, m, 1)
 				m.svcCursor = headerIndexFor(t, m.svcEntries, 1)
@@ -4579,6 +4584,9 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.groupFoldRestore = staleFolds
 				m.groupSelectionRestore = stalePicks
 				m.loneLandingSkip = true
+				m.loneAutoDrill = true
+				m.loneDrilled = true
+				m.loneHostServices = []string{"ghost"}
 				m.backToServerScreen()
 				return m
 			},
@@ -4593,6 +4601,9 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.groupFoldRestore = staleFolds
 				m.groupSelectionRestore = stalePicks
 				m.loneLandingSkip = true
+				m.loneAutoDrill = true
+				m.loneDrilled = true
+				m.loneHostServices = []string{"ghost"}
 				updated, _ := m.Update(connectResultMsg{err: errors.New("ssh: connect refused")})
 				return updated.(Model)
 			},
@@ -4606,6 +4617,9 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.groupFoldRestore = staleFolds
 				m.groupSelectionRestore = stalePicks
 				m.loneLandingSkip = true
+				m.loneAutoDrill = true
+				m.loneDrilled = true
+				m.loneHostServices = []string{"ghost"}
 				updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 				m = updated.(Model)
 				if m.grouped {
@@ -4625,6 +4639,9 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.groupFoldRestore = staleFolds
 				m.groupSelectionRestore = stalePicks
 				m.loneLandingSkip = true
+				m.loneAutoDrill = true
+				m.loneDrilled = true
+				m.loneHostServices = []string{"ghost"}
 				updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 				m = updated.(Model)
 				if !m.drilledFromHost || m.projName != "" {
@@ -4674,6 +4691,9 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 			}
 			if got := m.loneLandingSkip; got != tc.wantSkip {
 				t.Errorf("loneLandingSkip = %v, want %v", got, tc.wantSkip)
+			}
+			if m.loneAutoDrill || m.loneDrilled || m.loneHostServices != nil {
+				t.Errorf("loneAutoDrill = %v loneDrilled = %v loneHostServices = %v, want all cleared", m.loneAutoDrill, m.loneDrilled, m.loneHostServices)
 			}
 		})
 	}
@@ -8581,5 +8601,769 @@ func TestGroupedUnfold_ExpiredEntryRescans(t *testing.T) {
 			}
 			assertScannedOnly(t, per, "shop")
 		})
+	}
+}
+
+func loneGroupedFixture() (*mockGrouper, []compose.Project) {
+	g := &mockGrouper{
+		groupedStatus: map[string]map[string]runner.ServiceStatus{
+			"shop": {"api": {Running: true}, "db": {}},
+		},
+		groupedStats: map[string]map[string]runner.ServiceStats{
+			"shop": {"api": {CPUPercent: 12.5, MemoryUsed: 100}},
+		},
+	}
+	return g, []compose.Project{{Name: "shop", ConfigDir: "/srv/shop"}}
+}
+
+func serverEntryIndex(t *testing.T, m Model, kind serverEntryKind) int {
+	t.Helper()
+	for i, e := range m.serverEntries {
+		if e.kind == kind {
+			return i
+		}
+	}
+	t.Fatalf("no server entry of kind %d in %+v", kind, m.serverEntries)
+	return 0
+}
+
+func loneConnectLanding(t *testing.T, factory ComposerFactory, loader ProjectLoader) Model {
+	t.Helper()
+	return loneConnectLandingWith(t, factory, loader, func() error { return nil })
+}
+
+func loneConnectLandingWith(t *testing.T, factory ComposerFactory, loader ProjectLoader, disconnect func() error) Model {
+	t.Helper()
+	connect := func(config.Server) (*exec.Cmd, ComposerFactory, ProjectLoader, func() error) {
+		return exec.Command("true"), factory, loader, disconnect
+	}
+	m := NewModel(nil, io.Discard, mockFactory(&mockComposer{}), testServers, connect)
+	installFakeTick(&m)
+	m.width, m.height = 120, 40
+	m.serverCursor = serverEntryIndex(t, m, entryServer)
+	m, _ = deliver(m, keyMsgFor("enter"))
+	m, _ = deliver(m, connectResultMsg{})
+	if m.screen != screenSelectContainers || !m.grouped {
+		t.Fatalf("precondition: connect success must land on the grouped view, got screen=%v grouped=%v", m.screen, m.grouped)
+	}
+	return m
+}
+
+func loneLocalLanding(t *testing.T, factory ComposerFactory, loader ProjectLoader) Model {
+	t.Helper()
+	return loneLocalLandingFrom(t, NewModel(nil, io.Discard, factory, testServers, mockConnectCb(&mockComposer{}), WithLocalProjectLoader(loader)))
+}
+
+func loneLocalLandingFrom(t *testing.T, m Model) Model {
+	t.Helper()
+	installFakeTick(&m)
+	m.width, m.height = 120, 40
+	if m.screen != screenSelectServer || m.localComposer != nil {
+		t.Fatalf("precondition: server list with no local composer, got screen=%v localComposer=%v", m.screen, m.localComposer)
+	}
+	m.serverCursor = serverEntryIndex(t, m, entryLocal)
+	m, _ = deliver(m, keyMsgFor("enter"))
+	if m.screen != screenSelectContainers || !m.grouped {
+		t.Fatalf("precondition: Local without a composer must land on the grouped view, got screen=%v grouped=%v", m.screen, m.grouped)
+	}
+	return m
+}
+
+func loneStandaloneLanding(t *testing.T, factory ComposerFactory, loader ProjectLoader) Model {
+	t.Helper()
+	m := NewModel(nil, io.Discard, factory, nil, nil, WithLocalProjectLoader(loader))
+	installFakeTick(&m)
+	m.width, m.height = 120, 40
+	if m.screen != screenSelectContainers || !m.grouped {
+		t.Fatalf("precondition: a standalone run must land on the grouped view, got screen=%v grouped=%v", m.screen, m.grouped)
+	}
+	return m
+}
+
+func loneArrival(m Model) (Model, tea.Cmd) {
+	return deliver(m, m.loadGroups()())
+}
+
+func TestLoneAutoDrill(t *testing.T) {
+	landings := []struct {
+		name string
+		land func(t *testing.T, factory ComposerFactory, loader ProjectLoader) Model
+	}{
+		{"connect", loneConnectLanding},
+		{"local entry", loneLocalLanding},
+		{"standalone", loneStandaloneLanding},
+	}
+	refusingFactory := func(g *mockGrouper) ComposerFactory {
+		return func(p compose.Project) runner.Composer {
+			if p.Unmanaged {
+				return g
+			}
+			return nil
+		}
+	}
+	cases := []struct {
+		name      string
+		host      func(h *hostState)
+		factory   func(g *mockGrouper) ComposerFactory
+		run       func(t *testing.T, m Model, h *hostState) (Model, tea.Cmd)
+		wantDrill bool
+		check     func(t *testing.T, m Model)
+	}{
+		{
+			name:      "lone project drills",
+			wantDrill: true,
+			check: func(t *testing.T, m Model) {
+				if !m.svcStatus[svcKey("shop", "api")].Running {
+					t.Errorf("svcStatus = %v, want shop/api running on the first drilled frame", m.svcStatus)
+				}
+			},
+		},
+		{
+			name: "project and unmanaged stay grouped",
+			host: func(h *hostState) {
+				h.projects = append(h.projects, compose.Project{Name: compose.UnmanagedProjectName, Unmanaged: true})
+				h.grouper.groupedStatus[compose.UnmanagedProjectName] = map[string]runner.ServiceStatus{"watchtower": {Running: true}}
+			},
+			check: func(t *testing.T, m Model) {
+				if got := len(m.svcGroups); got != 2 {
+					t.Errorf("groups = %d, want 2", got)
+				}
+			},
+		},
+		{
+			name: "lone unmanaged stays grouped",
+			host: func(h *hostState) {
+				h.set([]compose.Project{{Name: compose.UnmanagedProjectName, Unmanaged: true}},
+					map[string]map[string]runner.ServiceStatus{compose.UnmanagedProjectName: {"watchtower": {Running: true}}})
+			},
+			check: func(t *testing.T, m Model) {
+				if len(m.svcGroups) != 1 || !m.svcGroups[0].proj.Unmanaged {
+					t.Errorf("groups = %v, want the lone (unmanaged) group", groupShape(m.svcGroups))
+				}
+			},
+		},
+		{
+			name: "lone unmanaged with a compose dir stays grouped",
+			host: func(h *hostState) {
+				h.set([]compose.Project{{Name: compose.UnmanagedProjectName, Unmanaged: true, ConfigDir: "/srv/stray"}},
+					map[string]map[string]runner.ServiceStatus{compose.UnmanagedProjectName: {"watchtower": {Running: true}}})
+			},
+			check: func(t *testing.T, m Model) {
+				if len(m.svcGroups) != 1 || !m.svcGroups[0].proj.Unmanaged {
+					t.Errorf("groups = %v, want the lone (unmanaged) group", groupShape(m.svcGroups))
+				}
+			},
+		},
+		{
+			name: "lone project without a compose dir stays grouped",
+			host: func(h *hostState) {
+				h.projects = []compose.Project{{Name: "shop"}}
+			},
+			check: func(t *testing.T, m Model) {
+				if m.warning != "" {
+					t.Errorf("warning = %q, want none", m.warning)
+				}
+				if len(m.svcEntries) == 0 {
+					t.Error("the grouped view must draw rows")
+				}
+			},
+		},
+		{
+			name:      "lone project with no services drills",
+			wantDrill: true,
+			host: func(h *hostState) {
+				h.grouper.groupedStatus = map[string]map[string]runner.ServiceStatus{}
+			},
+		},
+		{
+			name: "error payload spends the flag",
+			run: func(t *testing.T, m Model, h *hostState) (Model, tea.Cmd) {
+				h.grouper.statusErr2 = errors.New("docker ps failed")
+				m, _ = loneArrival(m)
+				if m.svcErr == nil || !m.grouped || m.screen != screenSelectContainers {
+					t.Fatalf("precondition: the error payload must land on the grouped error screen, got svcErr=%v grouped=%v screen=%v", m.svcErr, m.grouped, m.screen)
+				}
+				if m.loneAutoDrill {
+					t.Error("the error payload must spend loneAutoDrill")
+				}
+				h.grouper.statusErr2 = nil
+				return loneArrival(m)
+			},
+			check: func(t *testing.T, m Model) {
+				if m.svcErr != nil {
+					t.Errorf("svcErr = %v, want the second payload to clear it", m.svcErr)
+				}
+			},
+		},
+		{
+			name:      "stale payload is dropped and the current one drills",
+			wantDrill: true,
+			run: func(t *testing.T, m Model, h *hostState) (Model, tea.Cmd) {
+				stale := m.loadGroups()().(servicesMsg)
+				stale.session--
+				m, _ = deliver(m, stale)
+				if !m.grouped || m.svcGroups != nil {
+					t.Fatalf("precondition: the stale payload must be dropped, got grouped=%v groups=%v", m.grouped, groupShape(m.svcGroups))
+				}
+				if !m.loneAutoDrill {
+					t.Error("a stale payload must not spend loneAutoDrill")
+				}
+				return loneArrival(m)
+			},
+		},
+		{
+			name: "help overlay open during the flash",
+			run: func(t *testing.T, m Model, h *hostState) (Model, tea.Cmd) {
+				m, _ = deliver(m, keyMsgFor("?"))
+				if !m.helpOpen {
+					t.Fatal("precondition: ? must open the overlay during the flash")
+				}
+				return loneArrival(m)
+			},
+			check: func(t *testing.T, m Model) {
+				if m.composer != nil {
+					t.Errorf("composer = %T, want none bound on the grouped view", m.composer)
+				}
+			},
+		},
+		{
+			name: "search input open during the flash",
+			run: func(t *testing.T, m Model, h *hostState) (Model, tea.Cmd) {
+				// `/` refuses an empty row list, so the flash reaches this state only by hand.
+				m.searchInput = textinput.New()
+				m.searching = true
+				m.searchInput.Focus()
+				return loneArrival(m)
+			},
+			check: func(t *testing.T, m Model) {
+				if !m.searching {
+					t.Error("the payload must leave the search input open")
+				}
+			},
+		},
+		{
+			name: "committed search query during the flash",
+			run: func(t *testing.T, m Model, h *hostState) (Model, tea.Cmd) {
+				m.searchQuery = "api"
+				return loneArrival(m)
+			},
+			check: func(t *testing.T, m Model) {
+				if m.searchQuery != "api" {
+					t.Errorf("searchQuery = %q, want the committed query %q kept", m.searchQuery, "api")
+				}
+			},
+		},
+		{
+			name:    "factory refusal keeps the grouped view",
+			factory: refusingFactory,
+			check: func(t *testing.T, m Model) {
+				if len(m.svcEntries) == 0 {
+					t.Error("the grouped view must draw rows")
+				}
+			},
+		},
+		{
+			name: "named-project drill-out never arms",
+			host: func(h *hostState) {
+				h.set(twoProjectHost())
+			},
+			run: func(t *testing.T, m Model, h *hostState) (Model, tea.Cmd) {
+				m, _ = loneArrival(m)
+				if !m.grouped || len(m.svcGroups) != 2 {
+					t.Fatalf("precondition: two projects must land grouped, got grouped=%v groups=%v", m.grouped, groupShape(m.svcGroups))
+				}
+				m, _ = drillOut(t, m, headerIndexFor(t, m.svcEntries, 1))
+				if !m.grouped || m.loneAutoDrill {
+					t.Fatalf("precondition: the drill-out must land grouped with no auto-drill armed, got grouped=%v loneAutoDrill=%v", m.grouped, m.loneAutoDrill)
+				}
+				projects, status := twoProjectHost()
+				h.set(projects[1:], map[string]map[string]runner.ServiceStatus{"shop": status["shop"]})
+				return loneArrival(m)
+			},
+			check: func(t *testing.T, m Model) {
+				if len(m.svcGroups) != 1 || m.svcGroups[0].proj.Name != "shop" {
+					t.Errorf("groups = %v, want the lone shop group", groupShape(m.svcGroups))
+				}
+			},
+		},
+	}
+	for _, landing := range landings {
+		for _, tc := range cases {
+			t.Run(landing.name+"/"+tc.name, func(t *testing.T) {
+				g, projects := loneGroupedFixture()
+				h := &hostState{grouper: g, projects: projects}
+				if tc.host != nil {
+					tc.host(h)
+				}
+				factory := newDrillFactory(g).factory()
+				if tc.factory != nil {
+					factory = tc.factory(g)
+				}
+				loader := func(context.Context) ([]compose.Project, error) { return h.projects, nil }
+				m := landing.land(t, factory, loader)
+				run := tc.run
+				if run == nil {
+					run = func(t *testing.T, m Model, h *hostState) (Model, tea.Cmd) { return loneArrival(m) }
+				}
+
+				m, cmd := run(t, m, h)
+
+				if m.loneAutoDrill {
+					t.Error("loneAutoDrill survived the first current payload")
+				}
+				if m.screen != screenSelectContainers {
+					t.Fatalf("screen = %v, want the container screen", m.screen)
+				}
+				if tc.wantDrill {
+					if m.grouped {
+						t.Fatal("grouped = true, want the drilled screen")
+					}
+					if m.projName != "shop" {
+						t.Errorf("projName = %q, want %q", m.projName, "shop")
+					}
+					if !m.loneDrilled {
+						t.Error("loneDrilled = false, want the visit marked")
+					}
+					if m.drilledFromHost {
+						t.Error("drilledFromHost = true, want the grouped view's parent as the back target")
+					}
+					if m.composer == nil {
+						t.Error("the drill must bind the project's composer")
+					}
+					if m.groupFoldRestore != nil || m.groupSelectionRestore != nil {
+						t.Errorf("restore snapshots = %v / %v, want both nil", m.groupFoldRestore, m.groupSelectionRestore)
+					}
+					if cmd == nil {
+						t.Error("the drill must return the drilled fetch batch")
+					}
+				} else {
+					if !m.grouped {
+						t.Errorf("grouped = false (projName %q), want the grouped view", m.projName)
+					}
+					if m.loneDrilled {
+						t.Error("loneDrilled = true on the grouped view")
+					}
+				}
+				if tc.check != nil {
+					tc.check(t, m)
+				}
+			})
+		}
+	}
+}
+
+func TestLoneDrilled_BackNavigation(t *testing.T) {
+	type landFn func(t *testing.T, factory ComposerFactory, loader ProjectLoader, disconnected *bool) Model
+	connect := func(t *testing.T, factory ComposerFactory, loader ProjectLoader, disconnected *bool) Model {
+		return loneConnectLandingWith(t, factory, loader, func() error { *disconnected = true; return nil })
+	}
+	local := func(t *testing.T, factory ComposerFactory, loader ProjectLoader, _ *bool) Model {
+		return loneLocalLanding(t, factory, loader)
+	}
+	standalone := func(t *testing.T, factory ComposerFactory, loader ProjectLoader, _ *bool) Model {
+		return loneStandaloneLanding(t, factory, loader)
+	}
+	configOnly := func(t *testing.T, factory ComposerFactory, loader ProjectLoader, _ *bool) Model {
+		return loneLocalLandingFrom(t, NewModel(nil, io.Discard, factory, nil, nil, WithConfig(&config.Config{}), WithLocalProjectLoader(loader)))
+	}
+	failedRefresh := func(t *testing.T, m Model) Model {
+		shop := m.composer.(*capableComposer)
+		shop.services = []string{"api", "db"}
+		m, _ = deliver(m, m.loadServices()())
+		shop.statusErr = errors.New("ssh: connection reset")
+		m, _ = deliver(m, m.statusRefreshCmd()())
+		if m.svcErr == nil || m.grouped || !m.loneDrilled {
+			t.Fatalf("precondition: a failed refresh must show the drilled error screen, got svcErr=%v grouped=%v loneDrilled=%v", m.svcErr, m.grouped, m.loneDrilled)
+		}
+		return m
+	}
+	for _, tc := range []struct {
+		name           string
+		land           landFn
+		before         func(t *testing.T, m Model) Model
+		key            string
+		wantBack       bool
+		wantDisconnect bool
+		wantQuit       bool
+	}{
+		{name: "connect esc", land: connect, key: "esc", wantBack: true, wantDisconnect: true},
+		{name: "connect q", land: connect, key: "q", wantBack: true, wantDisconnect: true},
+		{name: "connect esc on the error screen", land: connect, before: failedRefresh, key: "esc", wantBack: true, wantDisconnect: true},
+		{name: "connect q on the error screen", land: connect, before: failedRefresh, key: "q", wantBack: true, wantDisconnect: true},
+		{name: "local entry esc", land: local, key: "esc", wantBack: true},
+		{name: "local entry q", land: local, key: "q", wantBack: true},
+		{name: "config only esc", land: configOnly, key: "esc", wantBack: true},
+		{name: "config only q", land: configOnly, key: "q", wantBack: true},
+		{name: "standalone esc", land: standalone, key: "esc"},
+		{name: "standalone q", land: standalone, key: "q", wantQuit: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g, projects := loneGroupedFixture()
+			disconnected := false
+			m := tc.land(t, newDrillFactory(g).factory(), func(context.Context) ([]compose.Project, error) { return projects, nil }, &disconnected)
+			m, _ = loneArrival(m)
+			if m.grouped || !m.loneDrilled {
+				t.Fatalf("precondition: the lone payload must auto-drill, got grouped=%v loneDrilled=%v", m.grouped, m.loneDrilled)
+			}
+			if tc.before != nil {
+				m = tc.before(t, m)
+			}
+
+			if got := m.canGoBack(); got != tc.wantBack {
+				t.Errorf("canGoBack() = %v, want %v", got, tc.wantBack)
+			}
+			wantLabel := "q quit"
+			if tc.wantBack {
+				wantLabel = "q back"
+			}
+			if line1, _ := m.containerHelpLines(); !strings.Contains(line1, wantLabel) {
+				t.Errorf("footer line = %q, want it to contain %q", line1, wantLabel)
+			}
+
+			m, cmd := deliver(m, keyMsgFor(tc.key))
+
+			switch {
+			case tc.wantQuit:
+				if cmd == nil {
+					t.Fatal("q on the standalone root must quit, got no command")
+				}
+				if _, ok := cmd().(tea.QuitMsg); !ok {
+					t.Errorf("q command = %T, want tea.QuitMsg", cmd())
+				}
+			case tc.wantBack:
+				if m.screen != screenSelectServer || m.grouped {
+					t.Fatalf("screen = %v grouped = %v, want the server list in one step", m.screen, m.grouped)
+				}
+				if m.loneDrilled || m.projName != "" || m.disconnectFunc != nil {
+					t.Errorf("loneDrilled = %v projName = %q disconnectFunc set = %v, want all cleared",
+						m.loneDrilled, m.projName, m.disconnectFunc != nil)
+				}
+				if tc.wantDisconnect {
+					if cmd == nil {
+						t.Fatal("the back step from a remote session must run the disconnect")
+					}
+					cmd()
+					if !disconnected {
+						t.Error("the disconnect callback was not invoked")
+					}
+				}
+			default:
+				if m.screen != screenSelectContainers || m.grouped || !m.loneDrilled || m.projName != "shop" {
+					t.Errorf("screen = %v grouped = %v loneDrilled = %v projName = %q, want the drilled root unchanged",
+						m.screen, m.grouped, m.loneDrilled, m.projName)
+				}
+				if cmd != nil {
+					t.Errorf("esc on the standalone root returned %T, want no command", cmd())
+				}
+			}
+		})
+	}
+}
+
+func pumpCmd(m Model, cmd tea.Cmd) Model {
+	if cmd == nil {
+		return m
+	}
+	switch msg := cmd().(type) {
+	case nil, fakeTickMsg:
+		return m
+	case tea.BatchMsg:
+		for _, c := range msg {
+			m = pumpCmd(m, c)
+		}
+		return m
+	default:
+		m, _ = deliver(m, msg)
+		return m
+	}
+}
+
+func loneDrilledConnectModel(t *testing.T) (Model, *mockGrouper, *capableComposer, tea.Cmd) {
+	t.Helper()
+	g, projects := loneGroupedFixture()
+	f := newDrillFactory(g)
+	shop := &capableComposer{proj: "shop"}
+	shop.services = []string{"api", "db", "worker"}
+	shop.status = map[string]runner.ServiceStatus{"api": {Running: true}, "db": {}}
+	f.made["shop"] = shop
+	m := loneConnectLanding(t, f.factory(), func(context.Context) ([]compose.Project, error) { return projects, nil })
+	m, cmd := loneArrival(m)
+	if m.grouped || !m.loneDrilled {
+		t.Fatalf("precondition: the lone payload must auto-drill, got grouped=%v loneDrilled=%v", m.grouped, m.loneDrilled)
+	}
+	return m, g, shop, cmd
+}
+
+func assertLoneDrilledBackToServers(t *testing.T, m Model) {
+	t.Helper()
+	if m.screen != screenSelectContainers || m.grouped || !m.loneDrilled || m.projName != "shop" {
+		t.Fatalf("screen = %v grouped = %v loneDrilled = %v projName = %q, want the lone drilled screen",
+			m.screen, m.grouped, m.loneDrilled, m.projName)
+	}
+	if !m.canGoBack() {
+		t.Error("canGoBack() = false, want the server list as the parent")
+	}
+	m, _ = deliver(m, keyMsgFor("esc"))
+	if m.screen != screenSelectServer || m.grouped {
+		t.Errorf("esc: screen = %v grouped = %v, want the server list in one step", m.screen, m.grouped)
+	}
+}
+
+func TestLoneDrilled_DrilledFetchesKeepTheVisit(t *testing.T) {
+	m, g, shop, cmd := loneDrilledConnectModel(t)
+	hostCalls := g.statusCalls2
+
+	m = pumpCmd(m, cmd)
+
+	if got := modelServices(m); !slices.Contains(got, "worker") {
+		t.Errorf("services = %v, want the never-created %q from the compose file", got, "worker")
+	}
+	if shop.updatesCalls != 1 {
+		t.Errorf("shop CheckUpdates ran %d times, want the automatic scan once", shop.updatesCalls)
+	}
+	if m.refreshInFlight {
+		t.Fatal("refreshInFlight latched after the drilled fetch batch arrived")
+	}
+
+	m, tick := deliver(m, refreshTickMsg{})
+	if tick == nil {
+		t.Fatal("the 5s tick on the lone drilled screen dispatched nothing")
+	}
+	statusBefore := shop.statusCalls
+	m = pumpCmd(m, tick)
+
+	if shop.statusCalls != statusBefore+1 {
+		t.Errorf("tick made %d status calls through the project composer, want 1", shop.statusCalls-statusBefore)
+	}
+	if g.statusCalls2 != hostCalls {
+		t.Errorf("tick made %d host-wide status calls, want 0 on the drilled screen", g.statusCalls2-hostCalls)
+	}
+	assertLoneDrilledBackToServers(t, m)
+}
+
+func TestLoneDrilled_SurvivesRoundTrips(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		trip func(t *testing.T, m Model) Model
+	}{
+		{
+			name: "logs",
+			trip: func(t *testing.T, m Model) Model {
+				m, _ = deliver(m, keyMsgFor("l"))
+				if m.screen != screenLogs {
+					t.Fatalf("precondition: l must open the logs screen, got %v", m.screen)
+				}
+				m, _ = deliver(m, keyMsgFor("esc"))
+				return m
+			},
+		},
+		{
+			name: "inspect",
+			trip: func(t *testing.T, m Model) Model {
+				m, _ = deliver(m, keyMsgFor("i"))
+				if m.screen != screenInspect {
+					t.Fatalf("precondition: i must open the inspect screen, got %v", m.screen)
+				}
+				m, _ = deliver(m, keyMsgFor("esc"))
+				return m
+			},
+		},
+		{
+			name: "config",
+			trip: func(t *testing.T, m Model) Model {
+				m, _ = deliver(m, keyMsgFor("c"))
+				if m.screen != screenConfig {
+					t.Fatalf("precondition: c must open the config screen, got %v", m.screen)
+				}
+				m, _ = deliver(m, keyMsgFor("esc"))
+				return m
+			},
+		},
+		{
+			name: "exec",
+			trip: func(t *testing.T, m Model) Model {
+				m, _ = deliver(m, keyMsgFor("x"))
+				if !m.pendingExec {
+					t.Fatalf("precondition: x must arm the exec prompt, warning = %q", m.warning)
+				}
+				m, _ = deliver(m, tea.KeyMsg{Type: tea.KeyEnter})
+				m, cmd := deliver(m, execDoneMsg{})
+				return pumpCmd(m, cmd)
+			},
+		},
+		{
+			name: "operation",
+			trip: func(t *testing.T, m Model) Model {
+				m, _ = deliver(m, keyMsgFor(" "))
+				m, _ = deliver(m, keyMsgFor("s"))
+				if !m.confirming {
+					t.Fatalf("precondition: s must arm the confirmation, warning = %q", m.warning)
+				}
+				m, _ = deliver(m, tea.KeyMsg{Type: tea.KeyEnter})
+				if m.screen != screenProgress {
+					t.Fatalf("precondition: enter must open the progress screen, got %v", m.screen)
+				}
+				m = drainBatch(t, m)
+				m, cmd := deliver(m, keyMsgFor("esc"))
+				return pumpCmd(m, cmd)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _, _, cmd := loneDrilledConnectModel(t)
+			m = pumpCmd(m, cmd)
+			m.svcCursor = 0
+
+			m = tc.trip(t, m)
+
+			assertLoneDrilledBackToServers(t, m)
+		})
+	}
+}
+
+var loneLandings = []struct {
+	name string
+	land func(t *testing.T, factory ComposerFactory, loader ProjectLoader) Model
+}{
+	{"connect", loneConnectLanding},
+	{"local entry", loneLocalLanding},
+	{"standalone", loneStandaloneLanding},
+}
+
+func loneDrilledWith(t *testing.T, land func(t *testing.T, factory ComposerFactory, loader ProjectLoader) Model, host map[string]runner.ServiceStatus, shop *capableComposer) Model {
+	t.Helper()
+	g, projects := loneGroupedFixture()
+	if host != nil {
+		g.groupedStatus = map[string]map[string]runner.ServiceStatus{"shop": host}
+	}
+	f := newDrillFactory(g)
+	f.made["shop"] = shop
+	m := land(t, f.factory(), func(context.Context) ([]compose.Project, error) { return projects, nil })
+	m, _ = loneArrival(m)
+	if m.grouped || !m.loneDrilled {
+		t.Fatalf("precondition: the lone payload must auto-drill, got grouped=%v loneDrilled=%v", m.grouped, m.loneDrilled)
+	}
+	return m
+}
+
+func assertLoneFallback(t *testing.T, m Model, cmd tea.Cmd, wantWarning string) {
+	t.Helper()
+	if m.screen != screenSelectContainers || !m.grouped {
+		t.Fatalf("screen = %v grouped = %v, want the grouped view", m.screen, m.grouped)
+	}
+	if m.loneDrilled || m.loneAutoDrill || m.loneHostServices != nil {
+		t.Errorf("loneDrilled = %v loneAutoDrill = %v loneHostServices = %v, want all cleared", m.loneDrilled, m.loneAutoDrill, m.loneHostServices)
+	}
+	if m.svcErr != nil {
+		t.Errorf("svcErr = %v, want the reason in the warning slot", m.svcErr)
+	}
+	if !strings.Contains(m.warning, wantWarning) {
+		t.Errorf("warning = %q, want it to contain %q", m.warning, wantWarning)
+	}
+	if cmd == nil {
+		t.Fatal("the fallback must dispatch the grouped load")
+	}
+
+	m = pumpCmd(m, cmd)
+
+	if !m.grouped || m.loneDrilled || len(m.svcEntries) == 0 {
+		t.Errorf("grouped = %v loneDrilled = %v rows = %d, want the grouped view to stay", m.grouped, m.loneDrilled, len(m.svcEntries))
+	}
+	if !strings.Contains(m.View(), wantWarning) {
+		t.Errorf("the grouped frame must show %q", wantWarning)
+	}
+}
+
+func TestLoneAutoDrill_FailedDrilledLoadFallsBackToTheGroupedView(t *testing.T) {
+	for _, landing := range loneLandings {
+		t.Run(landing.name, func(t *testing.T) {
+			shop := &capableComposer{proj: "shop"}
+			shop.err = errors.New("open /srv/shop/compose.yaml: permission denied")
+			m := loneDrilledWith(t, landing.land, nil, shop)
+
+			m, cmd := deliver(m, m.loadServices()())
+
+			assertLoneFallback(t, m, cmd, "permission denied")
+		})
+	}
+}
+
+func TestLoneAutoDrill_OrphanServicesFallBackToTheGroupedView(t *testing.T) {
+	host := map[string]runner.ServiceStatus{"api": {Running: true}, "db": {}, "old": {Running: true}}
+	for _, landing := range loneLandings {
+		t.Run(landing.name, func(t *testing.T) {
+			shop := &capableComposer{proj: "shop"}
+			shop.services = []string{"api", "db"}
+			m := loneDrilledWith(t, landing.land, host, shop)
+
+			m, cmd := deliver(m, m.loadServices()())
+
+			assertLoneFallback(t, m, cmd, "not in the compose file: old")
+		})
+	}
+}
+
+func TestLoneAutoDrill_FirstDrilledLoadAloneComparesServices(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  func(t *testing.T, m Model, shop *capableComposer) (Model, tea.Cmd)
+	}{
+		{
+			name: "never-created services keep the visit",
+			run: func(t *testing.T, m Model, shop *capableComposer) (Model, tea.Cmd) {
+				shop.services = []string{"api", "db", "worker"}
+				return deliver(m, m.loadServices()())
+			},
+		},
+		{
+			name: "a later reload without a service keeps the visit",
+			run: func(t *testing.T, m Model, shop *capableComposer) (Model, tea.Cmd) {
+				shop.services = []string{"api", "db"}
+				m, _ = deliver(m, m.loadServices()())
+				if m.loneHostServices != nil {
+					t.Fatalf("precondition: the first drilled load must spend loneHostServices, got %v", m.loneHostServices)
+				}
+				m, _ = deliver(m, keyMsgFor("l"))
+				if m.screen != screenLogs {
+					t.Fatalf("precondition: l must open the logs screen, got %v", m.screen)
+				}
+				m, cmd := deliver(m, keyMsgFor("esc"))
+				m = pumpCmd(m, cmd)
+				shop.services = []string{"api"}
+				return deliver(m, m.loadServices()())
+			},
+		},
+		{
+			name: "a dropped first load spends the check",
+			run: func(t *testing.T, m Model, shop *capableComposer) (Model, tea.Cmd) {
+				shop.services = []string{"api"}
+				stale := m.loadServices()()
+				m.confirming = true
+				m, _ = deliver(m, stale)
+				m.confirming = false
+				if m.loneHostServices != nil {
+					t.Fatalf("precondition: a load dropped by the prompt must spend loneHostServices, got %v", m.loneHostServices)
+				}
+				return deliver(m, m.loadServices()())
+			},
+		},
+	} {
+		for _, landing := range loneLandings {
+			t.Run(landing.name+"/"+tc.name, func(t *testing.T) {
+				shop := &capableComposer{proj: "shop"}
+				shop.services = []string{"api", "db"}
+				m := loneDrilledWith(t, landing.land, nil, shop)
+
+				m, _ = tc.run(t, m, shop)
+
+				if m.screen != screenSelectContainers || m.grouped || !m.loneDrilled || m.projName != "shop" {
+					t.Errorf("screen = %v grouped = %v loneDrilled = %v projName = %q, want the lone drilled screen",
+						m.screen, m.grouped, m.loneDrilled, m.projName)
+				}
+				if m.warning != "" {
+					t.Errorf("warning = %q, want none", m.warning)
+				}
+			})
+		}
 	}
 }
