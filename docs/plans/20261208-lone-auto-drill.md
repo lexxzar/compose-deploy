@@ -66,6 +66,7 @@
 - `canGoBack()`: the grouped condition becomes `m.grouped || m.loneDrilled` (it returns `len(m.servers) > 0 || m.config != nil`); the drilled branch then returns `m.drilledFromHost`.
 - Container `esc`, after the search clear: the grouped condition becomes `m.grouped || m.loneDrilled` (code review: the two blocks were identical), BEFORE the `drilledFromHost` branch: `backToServerScreen()` when `canGoBack()`, else no-op.
 - Failed drilled load (user decision after code review): in the drilled `servicesMsg` error branch, when `m.loneDrilled`, call `enterGroupedContainers()`, do NOT arm `loneAutoDrill`, and set `m.warning` to `could not open <proj>: <err>` AFTER the landing call. Reason: `ConfigDir != ""` does not prove the compose file is readable (root-owned dir over SSH, deleted dir with live containers). A drilled `statusMsg` (5s refresh) error keeps the normal `svcErr` screen.
+- Orphan check (user decision after revmux): the spend site records `loneHostServices` (the lone group's row names) after a successful drill. The drilled `servicesMsg` spends it on every arrival past the screen/session gates; on success, `missingServices` finds row names absent from `config --services`, and a non-empty result falls back like the failed load, with `not in the compose file: <names>`. A first load that a confirm prompt drops also spends the check. Known effect: `config --services` omits inactive-profile services, so a running container of such a service also falls back to the grouped view.
 - Unchanged: the fast track and `loneLandingSkip`, the named-project drill-out, `groupsHaveHeaders()`, the footer and `?` tables (they read `canGoBack()`).
 
 | Case | Result |
@@ -80,6 +81,8 @@
 | `?` or `/` open when the payload arrives | grouped view, flag spent |
 | `drillIntoGroup` refuses (factory returns nil) | normal grouped path |
 | the drilled `loadServices` fails on a `loneDrilled` visit | grouped view with a `could not open` warning; no re-arm |
+| the first drilled load lacks a service the payload rows show (an orphan container) | grouped view with a `not in the compose file` warning; no re-arm (user decision after revmux) |
+| a later drilled reload lacks a service | drilled screen stays (only the first load compares) |
 | a drilled 5s refresh fails on a `loneDrilled` visit | `svcErr` screen; `esc`/`q` go to the server list |
 | drill-out `esc` (fast track or named project) | never arms; no loop |
 | `esc`/`q` on `loneDrilled` with servers or config | server list in one step, disconnect runs |
@@ -167,6 +170,8 @@ Order change: Task 2 runs after Task 3. The Task 1 and Task 2 tests do not compi
 - ➕ the `len(groups) == 1` mutation uses `>= 1`, because removing the term panics on an empty list
 
 ### Task 7: [Final] Update documentation
+- ➕ out of scope (house rule 2, revmux pre_existing, major): the CLI always passes a non-nil config to `NewModel` (`config.Load` returns `&Config{}` when `servers.yml` is absent), so the `NewModel` grouped branch and its `loneAutoDrill` arm are unreachable from `cmd/`; a no-`servers.yml` run reaches the auto-drill only through the "Local" entry. Record it in `docs/backlog/`
+- ➕ out of scope (house rule 2, revmux pre_existing): the screen guard drops the first drilled `loadServices` payload while `c` (config) is open, and the config `esc` re-fetches nothing in drilled mode. Record it in `docs/backlog/`
 - ➕ out of scope (house rule 2): `m.warning` is rendered unclamped (`app.go` view, `warningStyle.Render(m.warning)`). A multi-line docker error in `could not open`, `exec failed` or `rollback unavailable` can use more than the one row `svcVisibleCount()` reserves. Record it in `docs/backlog/`
 - ➕ out of scope (house rule 2): `TestGroupedUpdates_DrillInReplaysCachedEntry` (`internal/tui/grouped_test.go`) calls `cmd()` on a `tea.Batch`, which returns a `tea.BatchMsg` and runs nothing, so its "no second `CheckUpdates`" check cannot fail. Record it in `docs/backlog/`, do not fix it here
 - [ ] `docs/architecture/tui-multi-project.md`: add a lone auto-drill section — the three arm sites, the spend site, the conditions, why the drill-out never arms, `loneDrilled` and its two readers, the accepted "new project not seen" limit; update the one-shot counts and the settle-site list

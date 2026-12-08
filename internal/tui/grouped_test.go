@@ -4518,20 +4518,20 @@ func TestGroupedSelectionRestore_KeysStayQualifiedPerProject(t *testing.T) {
 	}
 }
 
-// The four grouped-landing one-shots, the loneDrilled marker and the two
-// drill-in snapshots are departure-site state: the invariant is LOCAL to each
-// navigation site rather than emergent from whatever svcGroups happens to hold.
-// All seven ride clearContainerScreen, so the sites that carry one PAST it are
-// the interesting rows: the landing body re-arms the fold, and the drill-out
-// esc restores both snapshots and arms the cursor target and the lone-landing
-// skip right after it. drillIntoGroup is the one site with no
-// clearContainerScreen behind it, so it disarms the four one-shots and the
-// marker by hand — any one surviving a drill-in would fire on some later
-// grouped payload the user reached another way — and it is also the ONE site
-// that WRITES either snapshot.
+// The four grouped-landing one-shots, the two lone-visit fields (loneDrilled,
+// loneHostServices) and the two drill-in snapshots are departure-site state:
+// the invariant is LOCAL to each navigation site rather than emergent from
+// whatever svcGroups happens to hold. All eight ride clearContainerScreen, so
+// the sites that carry one PAST it are the interesting rows: the landing body
+// re-arms the fold, and the drill-out esc restores both snapshots and arms the
+// cursor target and the lone-landing skip right after it. drillIntoGroup is
+// the one site with no clearContainerScreen behind it, so it disarms the four
+// one-shots and the two lone-visit fields by hand — any one surviving a
+// drill-in would fire on some later grouped payload the user reached another
+// way — and it is also the ONE site that WRITES either snapshot.
 //
-// ONE row per site covers ALL SEVEN fields: a new navigation site that settles
-// only some of them fails here, rather than in whichever of seven parallel
+// ONE row per site covers ALL EIGHT fields: a new navigation site that settles
+// only some of them fails here, rather than in whichever of eight parallel
 // tables nobody remembered to edit.
 func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 	stale := svcRowID{proj: "blog", header: true}
@@ -4562,6 +4562,7 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.loneLandingSkip = true
 				m.loneAutoDrill = true
 				m.loneDrilled = true
+				m.loneHostServices = []string{"ghost"}
 				// The host plan this site has to capture as it clears.
 				m = tickRows(t, m, 1)
 				m.svcCursor = headerIndexFor(t, m.svcEntries, 1)
@@ -4585,6 +4586,7 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.loneLandingSkip = true
 				m.loneAutoDrill = true
 				m.loneDrilled = true
+				m.loneHostServices = []string{"ghost"}
 				m.backToServerScreen()
 				return m
 			},
@@ -4601,6 +4603,7 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.loneLandingSkip = true
 				m.loneAutoDrill = true
 				m.loneDrilled = true
+				m.loneHostServices = []string{"ghost"}
 				updated, _ := m.Update(connectResultMsg{err: errors.New("ssh: connect refused")})
 				return updated.(Model)
 			},
@@ -4616,6 +4619,7 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.loneLandingSkip = true
 				m.loneAutoDrill = true
 				m.loneDrilled = true
+				m.loneHostServices = []string{"ghost"}
 				updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 				m = updated.(Model)
 				if m.grouped {
@@ -4637,6 +4641,7 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 				m.loneLandingSkip = true
 				m.loneAutoDrill = true
 				m.loneDrilled = true
+				m.loneHostServices = []string{"ghost"}
 				updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 				m = updated.(Model)
 				if !m.drilledFromHost || m.projName != "" {
@@ -4687,8 +4692,8 @@ func TestGroupedOneShots_SettledAtEveryNavigationSite(t *testing.T) {
 			if got := m.loneLandingSkip; got != tc.wantSkip {
 				t.Errorf("loneLandingSkip = %v, want %v", got, tc.wantSkip)
 			}
-			if m.loneAutoDrill || m.loneDrilled {
-				t.Errorf("loneAutoDrill = %v loneDrilled = %v, want both false", m.loneAutoDrill, m.loneDrilled)
+			if m.loneAutoDrill || m.loneDrilled || m.loneHostServices != nil {
+				t.Errorf("loneAutoDrill = %v loneDrilled = %v loneHostServices = %v, want all cleared", m.loneAutoDrill, m.loneDrilled, m.loneHostServices)
 			}
 		})
 	}
@@ -8962,8 +8967,10 @@ func TestLoneDrilled_BackNavigation(t *testing.T) {
 		return loneLocalLandingFrom(t, NewModel(nil, io.Discard, factory, nil, nil, WithConfig(&config.Config{}), WithLocalProjectLoader(loader)))
 	}
 	failedRefresh := func(t *testing.T, m Model) Model {
+		shop := m.composer.(*capableComposer)
+		shop.services = []string{"api", "db"}
 		m, _ = deliver(m, m.loadServices()())
-		m.composer.(*capableComposer).statusErr = errors.New("ssh: connection reset")
+		shop.statusErr = errors.New("ssh: connection reset")
 		m, _ = deliver(m, m.statusRefreshCmd()())
 		if m.svcErr == nil || m.grouped || !m.loneDrilled {
 			t.Fatalf("precondition: a failed refresh must show the drilled error screen, got svcErr=%v grouped=%v loneDrilled=%v", m.svcErr, m.grouped, m.loneDrilled)
@@ -9214,53 +9221,149 @@ func TestLoneDrilled_SurvivesRoundTrips(t *testing.T) {
 	}
 }
 
+var loneLandings = []struct {
+	name string
+	land func(t *testing.T, factory ComposerFactory, loader ProjectLoader) Model
+}{
+	{"connect", loneConnectLanding},
+	{"local entry", loneLocalLanding},
+	{"standalone", loneStandaloneLanding},
+}
+
+func loneDrilledWith(t *testing.T, land func(t *testing.T, factory ComposerFactory, loader ProjectLoader) Model, host map[string]runner.ServiceStatus, shop *capableComposer) Model {
+	t.Helper()
+	g, projects := loneGroupedFixture()
+	if host != nil {
+		g.groupedStatus = map[string]map[string]runner.ServiceStatus{"shop": host}
+	}
+	f := newDrillFactory(g)
+	f.made["shop"] = shop
+	m := land(t, f.factory(), func(context.Context) ([]compose.Project, error) { return projects, nil })
+	m, _ = loneArrival(m)
+	if m.grouped || !m.loneDrilled {
+		t.Fatalf("precondition: the lone payload must auto-drill, got grouped=%v loneDrilled=%v", m.grouped, m.loneDrilled)
+	}
+	return m
+}
+
+func assertLoneFallback(t *testing.T, m Model, cmd tea.Cmd, wantWarning string) {
+	t.Helper()
+	if m.screen != screenSelectContainers || !m.grouped {
+		t.Fatalf("screen = %v grouped = %v, want the grouped view", m.screen, m.grouped)
+	}
+	if m.loneDrilled || m.loneAutoDrill || m.loneHostServices != nil {
+		t.Errorf("loneDrilled = %v loneAutoDrill = %v loneHostServices = %v, want all cleared", m.loneDrilled, m.loneAutoDrill, m.loneHostServices)
+	}
+	if m.svcErr != nil {
+		t.Errorf("svcErr = %v, want the reason in the warning slot", m.svcErr)
+	}
+	if !strings.Contains(m.warning, wantWarning) {
+		t.Errorf("warning = %q, want it to contain %q", m.warning, wantWarning)
+	}
+	if cmd == nil {
+		t.Fatal("the fallback must dispatch the grouped load")
+	}
+
+	m = pumpCmd(m, cmd)
+
+	if !m.grouped || m.loneDrilled || len(m.svcEntries) == 0 {
+		t.Errorf("grouped = %v loneDrilled = %v rows = %d, want the grouped view to stay", m.grouped, m.loneDrilled, len(m.svcEntries))
+	}
+	if !strings.Contains(m.View(), wantWarning) {
+		t.Errorf("the grouped frame must show %q", wantWarning)
+	}
+}
+
 func TestLoneAutoDrill_FailedDrilledLoadFallsBackToTheGroupedView(t *testing.T) {
-	for _, landing := range []struct {
-		name string
-		land func(t *testing.T, factory ComposerFactory, loader ProjectLoader) Model
-	}{
-		{"connect", loneConnectLanding},
-		{"local entry", loneLocalLanding},
-		{"standalone", loneStandaloneLanding},
-	} {
+	for _, landing := range loneLandings {
 		t.Run(landing.name, func(t *testing.T) {
-			g, projects := loneGroupedFixture()
-			f := newDrillFactory(g)
 			shop := &capableComposer{proj: "shop"}
 			shop.err = errors.New("open /srv/shop/compose.yaml: permission denied")
-			f.made["shop"] = shop
-			m := landing.land(t, f.factory(), func(context.Context) ([]compose.Project, error) { return projects, nil })
-			m, _ = loneArrival(m)
-			if m.grouped || !m.loneDrilled {
-				t.Fatalf("precondition: the lone payload must auto-drill, got grouped=%v loneDrilled=%v", m.grouped, m.loneDrilled)
-			}
+			m := loneDrilledWith(t, landing.land, nil, shop)
 
 			m, cmd := deliver(m, m.loadServices()())
 
-			if m.screen != screenSelectContainers || !m.grouped {
-				t.Fatalf("screen = %v grouped = %v, want the grouped view", m.screen, m.grouped)
-			}
-			if m.loneDrilled || m.loneAutoDrill {
-				t.Errorf("loneDrilled = %v loneAutoDrill = %v, want both false", m.loneDrilled, m.loneAutoDrill)
-			}
-			if m.svcErr != nil {
-				t.Errorf("svcErr = %v, want the error in the warning slot", m.svcErr)
-			}
-			if !strings.Contains(m.warning, "permission denied") {
-				t.Errorf("warning = %q, want it to carry the load error", m.warning)
-			}
-			if cmd == nil {
-				t.Error("the fallback must dispatch the grouped load")
-			}
-
-			m, _ = loneArrival(m)
-
-			if !m.grouped || m.loneDrilled || len(m.svcEntries) == 0 {
-				t.Errorf("grouped = %v loneDrilled = %v rows = %d, want the grouped view to stay", m.grouped, m.loneDrilled, len(m.svcEntries))
-			}
-			if !strings.Contains(m.View(), "permission denied") {
-				t.Error("the grouped frame must show the load error")
-			}
+			assertLoneFallback(t, m, cmd, "permission denied")
 		})
+	}
+}
+
+func TestLoneAutoDrill_OrphanServicesFallBackToTheGroupedView(t *testing.T) {
+	host := map[string]runner.ServiceStatus{"api": {Running: true}, "db": {}, "old": {Running: true}}
+	for _, landing := range loneLandings {
+		t.Run(landing.name, func(t *testing.T) {
+			shop := &capableComposer{proj: "shop"}
+			shop.services = []string{"api", "db"}
+			m := loneDrilledWith(t, landing.land, host, shop)
+
+			m, cmd := deliver(m, m.loadServices()())
+
+			assertLoneFallback(t, m, cmd, "not in the compose file: old")
+		})
+	}
+}
+
+func TestLoneAutoDrill_FirstDrilledLoadAloneComparesServices(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  func(t *testing.T, m Model, shop *capableComposer) (Model, tea.Cmd)
+	}{
+		{
+			name: "never-created services keep the visit",
+			run: func(t *testing.T, m Model, shop *capableComposer) (Model, tea.Cmd) {
+				shop.services = []string{"api", "db", "worker"}
+				return deliver(m, m.loadServices()())
+			},
+		},
+		{
+			name: "a later reload without a service keeps the visit",
+			run: func(t *testing.T, m Model, shop *capableComposer) (Model, tea.Cmd) {
+				shop.services = []string{"api", "db"}
+				m, _ = deliver(m, m.loadServices()())
+				if m.loneHostServices != nil {
+					t.Fatalf("precondition: the first drilled load must spend loneHostServices, got %v", m.loneHostServices)
+				}
+				m, _ = deliver(m, keyMsgFor("l"))
+				if m.screen != screenLogs {
+					t.Fatalf("precondition: l must open the logs screen, got %v", m.screen)
+				}
+				m, cmd := deliver(m, keyMsgFor("esc"))
+				m = pumpCmd(m, cmd)
+				shop.services = []string{"api"}
+				return deliver(m, m.loadServices()())
+			},
+		},
+		{
+			name: "a dropped first load spends the check",
+			run: func(t *testing.T, m Model, shop *capableComposer) (Model, tea.Cmd) {
+				shop.services = []string{"api"}
+				stale := m.loadServices()()
+				m.confirming = true
+				m, _ = deliver(m, stale)
+				m.confirming = false
+				if m.loneHostServices != nil {
+					t.Fatalf("precondition: a load dropped by the prompt must spend loneHostServices, got %v", m.loneHostServices)
+				}
+				return deliver(m, m.loadServices()())
+			},
+		},
+	} {
+		for _, landing := range loneLandings {
+			t.Run(landing.name+"/"+tc.name, func(t *testing.T) {
+				shop := &capableComposer{proj: "shop"}
+				shop.services = []string{"api", "db"}
+				m := loneDrilledWith(t, landing.land, nil, shop)
+
+				m, _ = tc.run(t, m, shop)
+
+				if m.screen != screenSelectContainers || m.grouped || !m.loneDrilled || m.projName != "shop" {
+					t.Errorf("screen = %v grouped = %v loneDrilled = %v projName = %q, want the lone drilled screen",
+						m.screen, m.grouped, m.loneDrilled, m.projName)
+				}
+				if m.warning != "" {
+					t.Errorf("warning = %q, want none", m.warning)
+				}
+			})
+		}
 	}
 }

@@ -428,8 +428,9 @@ type Model struct {
 	// root — q quits and esc does nothing — and no predicate derivable from the
 	// composer, the factory or the group list can tell it apart from a
 	// drill-in, so the entry sites record it instead.
-	drilledFromHost bool
-	loneDrilled     bool
+	drilledFromHost  bool
+	loneDrilled      bool
+	loneHostServices []string
 
 	// Grouped row state. svcGroups is the source of truth and svcEntries is
 	// derived from it by rebuildSvcEntries — never write svcEntries by hand.
@@ -1307,6 +1308,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.screen != screenSelectContainers || msg.session != m.statusSession {
 			return m, nil
 		}
+		hostServices := m.loneHostServices
+		m.loneHostServices = nil
 		// An armed confirmation prompt names a target set derived from these
 		// very rows — the batch list for d/r/s, the cursor's service for x —
 		// and the confirm resolves that set AGAIN when enter lands. In grouped
@@ -1363,6 +1366,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if !m.grouped {
 					m.drilledFromHost = false
 					m.loneDrilled = true
+					m.loneHostServices = slices.Clone(groups[0].services)
 					m.groupFoldRestore = nil
 					m.groupSelectionRestore = nil
 					return m, cmd
@@ -1430,6 +1434,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, cmd
 			}
 			return m, nil
+		}
+		if orphans := missingServices(hostServices, msg.services); len(orphans) > 0 {
+			cmd := m.enterGroupedContainers()
+			m.warning = "not in the compose file: " + strings.Join(orphans, ", ")
+			return m, cmd
 		}
 		cursorID := m.cursorRowID()
 		m.setSingleGroup(sortServices(msg.services))
@@ -6784,12 +6793,13 @@ func (m *Model) drillIntoGroup(gi int) tea.Cmd {
 	}
 	m.grouped = false
 	// This site does not call clearContainerScreen, so it disarms the four
-	// grouped-landing one-shots and the loneDrilled marker by hand.
+	// grouped-landing one-shots and the two lone-visit fields by hand.
 	m.groupFoldPending = false
 	m.groupCursorPending = svcRowID{}
 	m.loneLandingSkip = false
 	m.loneAutoDrill = false
 	m.loneDrilled = false
+	m.loneHostServices = nil
 	// Drill-IN is the only place the host's fold layout can still be read:
 	// setSingleGroup below replaces the groups that carry it. See
 	// groupFoldRestore.
@@ -6841,6 +6851,20 @@ func (m *Model) drillIntoGroup(gi int) tea.Cmd {
 	// flag would refuse the next fetch.
 	m.updateInFlight = false
 	return m.containerFetchBatch(true)
+}
+
+func missingServices(want, listed []string) []string {
+	have := make(map[string]bool, len(listed))
+	for _, s := range listed {
+		have[sanitizeName(s)] = true
+	}
+	var missing []string
+	for _, s := range want {
+		if !have[s] {
+			missing = append(missing, s)
+		}
+	}
+	return missing
 }
 
 // backToServerScreen is the esc body of the grouped host view, the one screen
@@ -6931,13 +6955,13 @@ func (m *Model) bumpFetchSessions() {
 // three of them. Site-specific state (project identity, sessions, callbacks,
 // search, wait) stays at the site.
 //
-// The five one-shots it carries — svcReloadPending, groupFoldPending,
-// groupCursorPending, loneLandingSkip and loneAutoDrill — are row-derived like
-// the rest: each names a payload for rows this call just dropped. The two
-// drill-in snapshots go with them for a second reason: groupFoldRestore and
-// groupSelectionRestore both name ONE host's projects, so leaving either
-// standing would apply one host's folds — or one host's ticked services — to
-// another's projects of the same name.
+// The six one-shots it carries — svcReloadPending, groupFoldPending,
+// groupCursorPending, loneLandingSkip, loneAutoDrill and loneHostServices —
+// are row-derived like the rest: each names a payload for rows this call just
+// dropped. The two drill-in snapshots go with them for a second reason:
+// groupFoldRestore and groupSelectionRestore both name ONE host's projects, so
+// leaving either standing would apply one host's folds — or one host's ticked
+// services — to another's projects of the same name.
 //
 // enterGroupedContainers re-arms groupFoldPending AFTER calling this, which is
 // what makes the landing fold survive its own cleanup; the drill-out site
@@ -6950,6 +6974,7 @@ func (m *Model) clearContainerScreen() {
 	m.loneLandingSkip = false
 	m.loneAutoDrill = false
 	m.loneDrilled = false
+	m.loneHostServices = nil
 	m.groupFoldRestore = nil
 	m.groupSelectionRestore = nil
 	m.svcStatus = nil
