@@ -1,0 +1,168 @@
+# Open a lone compose project directly
+
+## Overview
+- A host can have exactly ONE compose project and no unmanaged containers. On such a host, the grouped host view renders the same as the drilled screen: `groupsHaveHeaders()` (`internal/tui/entries.go:79`) draws no header for a lone open group. The footer advertises `enter drill in`, and that drill only adds a step.
+- The case occurs on three forward landings: a remote server connect, the server-list "Local" entry without a cwd compose file, and a standalone run (no `servers.yml`, no cwd compose file).
+- Fix: the first grouped payload on a forward landing drills into the lone project automatically. From that drilled screen, `esc`/`q` go to the parent of the grouped view (the server list, or quit on a standalone root).
+- The drilled screen keeps what the grouped view cannot show: never-created services from the compose file, the automatic update scan, and the project name in the breadcrumb.
+
+## Context (from discovery)
+- Files involved:
+  - `internal/tui/app.go`: field block (`drilledFromHost` `:431`, `loneLandingSkip` `:487`), `NewModel` grouped branch (`:1160-1177`), grouped `servicesMsg` branch (`:1332-1345`), `connectResultMsg` success (`:1840`), server-list `entryLocal` (`:2523`), container `esc` (`:2683-2722`), `enterGroupedContainers()` (`:6619`), `drillIntoGroup()` (`:6742`), `backToServerScreen()` (`:6823`), `clearContainerScreen()` (`:6916`), `canGoBack()` (`:7420`).
+  - `internal/tui/grouped_test.go`: `groupedFixture` (`:397`, three groups), `TestGroupedOneShots_SettledAtEveryNavigationSite` (`:4534`), `localFastTrackModel` (`:4684`), `fastTrackDrilledOut` (`:4698`), `TestFastTrackDrillOut_LoneLandingSkip` (`:4750`).
+  - `internal/tui/app_test.go`: `testServers` (`:1554`), `mockConnectCb` (`:1559`).
+  - Docs: `docs/architecture/tui-multi-project.md`, `docs/architecture/tui-help-overlay.md`, `CLAUDE.md`.
+- Patterns: `loneLandingSkip` (PR #34) is the twin one-shot. It has one arm site, one spend site in the grouped `servicesMsg` branch, it is cleared by `clearContainerScreen()` and by hand in `drillIntoGroup()`, and the first current payload always spends it.
+- `drilledFromHost` has two readers only: the container `esc` handler and `canGoBack()`. The footer back label and the `?` LEAVE group read `canGoBack()`.
+- `drillIntoGroup()` already bumps the fetch sessions, sets `refreshInFlight`, resets `updateInFlight` and returns `containerFetchBatch(true)`.
+
+## Development Approach
+- **testing approach**: TDD — write the failing tests first, then the code
+- complete each task fully before moving to the next
+- make small, focused changes
+- **CRITICAL: every task MUST include new/updated tests** for code changes in that task
+- **CRITICAL: all tests must pass before starting next task** - no exceptions
+- **CRITICAL: update this plan file when scope changes during implementation**
+- run tests after each change
+- no new long comments: a short field declaration note only (user style rule)
+- work on a feature branch (`feat/lone-auto-drill`), never on `main`; commit only when the user asks
+
+## Testing Strategy
+- **unit tests**: drive `Update()` with `tea.KeyMsg`, `connectResultMsg` and `servicesMsg` directly, stdlib `testing` only, in `internal/tui/grouped_test.go`
+- **e2e tests**: none in this project
+
+## Progress Tracking
+- mark completed items with `[x]` immediately when done
+- add newly discovered tasks with ➕ prefix
+- document issues/blockers with ⚠️ prefix
+- update plan if implementation deviates from original scope
+
+## Solution Overview
+- Two new fields:
+  - `loneAutoDrill bool`: a one-shot. The three forward landings arm it. The first current grouped payload spends it.
+  - `loneDrilled bool`: a persistent marker for the visit. It tells `esc` and `canGoBack()` that the drilled screen replaced the grouped view, so its parent is the grouped view's parent.
+- The drill-out `esc` never arms `loneAutoDrill`. If it did, `esc` would drill straight back in.
+- Conservative by design: when the payload does not prove a lone operable project, or the user already acts on the grouped frame, the grouped view stays.
+
+## Technical Details
+- Fields:
+  - `loneAutoDrill bool` in the one-shot block beside `loneLandingSkip`.
+  - `loneDrilled bool` beside `drilledFromHost`.
+- Arm sites (`m.loneAutoDrill = true`), each AFTER the reset:
+  1. `connectResultMsg` success: after `enterGroupedContainers()`.
+  2. Server-list `entryLocal` with `m.localComposer == nil`: after `enterGroupedContainers()`.
+  3. `NewModel` grouped branch (no servers, no config, `composer == nil`).
+- Clears of `loneAutoDrill`: `clearContainerScreen()`; by hand in `drillIntoGroup()` beside `loneLandingSkip`.
+- Spend site (grouped `servicesMsg` branch), beside `loneLandingSkip`:
+  1. `drill := m.loneAutoDrill; m.loneAutoDrill = false` — ABOVE the `msg.err` return, so an error payload spends it too.
+  2. In the `groupedPayload` branch, after the `loneLandingSkip` check: when `drill && len(groups) == 1 && !groups[0].proj.Unmanaged && groups[0].proj.ConfigDir != "" && !m.containerSubStateActive() && !m.helpOpen && m.searchQuery == ""`:
+     - `m.setGroups(groups)`
+     - `cmd := m.drillIntoGroup(0)` (hoisted, pointer receiver)
+     - if `!m.grouped`: set `m.drilledFromHost = false`, `m.loneDrilled = true`, `m.groupFoldRestore = nil`, `m.groupSelectionRestore = nil`; return `m, cmd` — BEFORE the fold, cursor, selection and `groupedStatsCmd` chain.
+     - else (the factory refused): continue the normal grouped path with the installed groups.
+  3. The ConfigDir check runs BEFORE the call, so `drillIntoGroup` never sets `warnNoComposeDir` here.
+- Clears of `loneDrilled`: `clearContainerScreen()` (covers `enterGroupedContainers()`, `backToServerScreen()`, the fast track, the connect failure path); by hand in `drillIntoGroup()`.
+- `canGoBack()` drilled branch: `if m.loneDrilled { return len(m.servers) > 0 || m.config != nil }`, then `return m.drilledFromHost`.
+- Container `esc`, after the search clear and the grouped branch, BEFORE the `drilledFromHost` branch: `if m.loneDrilled { if m.canGoBack() { cmd := m.backToServerScreen(); return m, cmd }; return m, nil }`.
+- Unchanged: the fast track and `loneLandingSkip`, the named-project drill-out, `groupsHaveHeaders()`, the footer and `?` tables (they read `canGoBack()`).
+
+| Case | Result |
+|---|---|
+| one project, nothing else | drilled screen, `loneDrilled` |
+| one project + unmanaged (2 groups) | grouped view |
+| only `(unmanaged)` | grouped read-only view |
+| one project with no `ConfigDir` | grouped view, no `warnNoComposeDir` |
+| lone project with zero containers (header kept) | drilled screen |
+| error payload | grouped error screen, flag spent |
+| stale-session payload | dropped; the next current payload drills |
+| `?` or `/` open when the payload arrives | grouped view, flag spent |
+| `drillIntoGroup` refuses (factory returns nil) | normal grouped path |
+| drill-out `esc` (fast track or named project) | never arms; no loop |
+| `esc`/`q` on `loneDrilled` with servers or config | server list in one step, disconnect runs |
+| `esc`/`q` on `loneDrilled`, standalone | `esc` no-op, `q` quits |
+| a second project starts while drilled | not seen until the server is opened again — ACCEPTED |
+
+## What Goes Where
+- **Implementation Steps**: code, tests and documents in this repository
+- **Post-Completion**: manual TUI check against a real remote host with one compose project
+
+## Implementation Steps
+
+### Task 1: Write the failing auto-drill tests
+
+**Files:**
+- Modify: `internal/tui/grouped_test.go`
+
+- [ ] create branch `feat/lone-auto-drill` from `main`
+- [ ] add helper `loneGroupedFixture()`: a `mockGrouper` with ONE project (`ConfigDir` set) so the payload carries a `hostGrouper` seam and a stamped `hostEntries` listing (a hand-built payload makes `groupedStatsCmd` return nil and hides a drill placed after the stats chain)
+- [ ] add helpers for the three landings: connect success (`testServers` + `mockConnectCb`, deliver `connectResultMsg`), server-list "Local" entry with `localComposer == nil`, and `NewModel` standalone (no servers, nil composer)
+- [ ] add table test `TestLoneAutoDrill` from each landing: lone project drills (`!m.grouped`, `m.projName` set, `m.loneDrilled`, `!m.drilledFromHost`, returned cmd non-nil, `!m.loneAutoDrill`)
+- [ ] add cases: project + `(unmanaged)` stays grouped; lone `(unmanaged)` stays grouped; lone project with empty `ConfigDir` stays grouped and `m.warning == ""`; lone project with zero services drills
+- [ ] add cases: error payload spends the flag, then a 1-group payload keeps the grouped view; stale-session payload is dropped and a following current 1-group payload drills
+- [ ] add cases: `?` open during the flash → grouped view, flag spent; `/` input open during the flash → grouped view, flag spent; factory returning nil → grouped view with rows
+- [ ] add case: a named-project drill-out `esc` followed by a 1-group payload keeps the grouped view (the drill-out never arms)
+- [ ] run `go test ./internal/tui/ -run 'LoneAutoDrill' -count=1` — confirm the cases fail for the right reason (compile error on the missing fields first; expected until Task 3)
+
+### Task 2: Write the failing back-navigation tests
+
+**Files:**
+- Modify: `internal/tui/grouped_test.go`
+
+- [ ] add test `TestLoneDrilled_BackNavigation`: after an auto-drill from the connect landing, `esc` → `screenSelectServer`, disconnect callback called; same for `q`
+- [ ] add case: auto-drill from the "Local" entry, `esc` → `screenSelectServer`
+- [ ] add case: standalone auto-drill — `esc` keeps `screenSelectContainers`, `q` returns `tea.Quit`
+- [ ] add footer assertions: `containerHelpLines()` shows `q back` with servers and `q quit` on standalone; `canGoBack()` matches
+- [ ] extend `TestGroupedOneShots_SettledAtEveryNavigationSite`: arm a stale `loneAutoDrill = true` and `loneDrilled = true` in every case that arms the other stale one-shots, expect both false after each navigation site
+- [ ] run `go test ./internal/tui/ -run 'LoneDrilled|OneShots' -count=1` — confirm the new cases fail (expected until Task 3 and Task 4)
+
+### Task 3: Add the fields, the arm sites and the spend site
+
+**Files:**
+- Modify: `internal/tui/app.go`
+
+- [ ] add `loneAutoDrill bool` beside `loneLandingSkip` and `loneDrilled bool` beside `drilledFromHost`, each with a one-line declaration note
+- [ ] clear both in `clearContainerScreen()`; clear both by hand in `drillIntoGroup()` beside `loneLandingSkip`; update the one-shot count wording in the `clearContainerScreen()` comment
+- [ ] arm `m.loneAutoDrill = true` after `enterGroupedContainers()` at the `connectResultMsg` success site and the `entryLocal` site, and in the `NewModel` grouped branch
+- [ ] in the grouped `servicesMsg` branch: read and clear the flag beside `loneLandingSkip` (above the `msg.err` return); after the `loneLandingSkip` check, apply the drill decision from Technical Details and return before the stats chain
+- [ ] run `go test ./internal/tui/ -run 'LoneAutoDrill|OneShots' -count=1 -v` — all `TestLoneAutoDrill` cases pass
+
+### Task 4: Route back navigation through `loneDrilled`
+
+**Files:**
+- Modify: `internal/tui/app.go`
+
+- [ ] `canGoBack()` drilled branch: return the grouped rule when `m.loneDrilled`, else `m.drilledFromHost`
+- [ ] container `esc`: add the `loneDrilled` branch before the `drilledFromHost` branch (`backToServerScreen()` when `canGoBack()`, else no-op)
+- [ ] run `go test ./internal/tui/ -run 'LoneDrilled|OneShots|FastTrack' -count=1 -v` — all pass
+
+### Task 5: Fix the existing tests the auto-drill changes
+
+**Files:**
+- Modify: `internal/tui/grouped_test.go`, `internal/tui/app_test.go`, `internal/tui/help_test.go` (only where a test fails)
+
+- [ ] run `go test ./internal/tui/ -count=1` and list each failure
+- [ ] for each failure that sends a one-group payload after a forward landing and asserts the grouped view: decide if the test pins the grouped behaviour on purpose; if yes, give its payload a second group or clear `m.loneAutoDrill` before the payload; if no, assert the drilled screen
+- [ ] record each changed test and the reason in this plan with ➕
+- [ ] run `go test ./internal/tui/ -count=1` — all pass
+
+### Task 6: Verify acceptance criteria
+- [ ] verify a one-project remote host lands on the drilled screen, and `esc` returns to the server list in one step
+- [ ] verify a multi-project host and a project + unmanaged host still land on the grouped view
+- [ ] verify every row of the edge-case table has a test; mutate the `len(groups) == 1` check and the drill-out non-arm and confirm a test fails for each
+- [ ] run full test suite: `go test ./... -count=1`
+- [ ] run `go vet ./...` and `go build -o cdeploy .`
+
+### Task 7: [Final] Update documentation
+- [ ] `docs/architecture/tui-multi-project.md`: add a lone auto-drill section — the three arm sites, the spend site, the conditions, why the drill-out never arms, `loneDrilled` and its two readers, the accepted "new project not seen" limit; update the one-shot counts and the settle-site list
+- [ ] `docs/architecture/tui-help-overlay.md`: update the `canGoBack()` and `q` root rule for `loneDrilled`
+- [ ] `CLAUDE.md`: the "landing, drill-in/out" paragraph names `loneAutoDrill` and `loneDrilled`; the `q` back-key paragraph ("drilled `canGoBack()` IS `m.drilledFromHost`") names `loneDrilled`
+- [ ] record the out-of-scope residual in `docs/backlog/`: unify the fast track (`loneLandingSkip`) with the `loneDrilled` model
+- [ ] move this plan to `docs/plans/completed/`
+
+## Post-Completion
+*Items requiring manual intervention or external systems - no checkboxes, informational only*
+
+**Manual verification**:
+- connect to a remote server that runs one compose project (for example the jellyfin host): the TUI lands on `jellyfin > jellyfin > services` with no `enter drill in` step; `esc` returns to the server list and the SSH connection closes
+- connect to a host with two projects: the grouped view still shows both headers
+- select "Local" without a cwd compose file on a one-project local host: the TUI drills in directly
